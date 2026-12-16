@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "name": "FreeBasic",
+  "font_family": "Noto Sans JP",
+  "root": {
+    "id": "page", "width": {"fixed": 400}, "height": {"fixed": 300},
+    "type": "frame", "fill": "#f4f5f7",
+    "children": [
+      { "id": "card", "x": 16, "y": 16, "width": {"fixed": 368}, "height": {"fixed": 120},
+        "type": "rect", "fill": "#ffffff", "corner_radius": 12 },
+      { "id": "avatar", "x": 32, "y": 32, "width": {"fixed": 48}, "height": {"fixed": 48},
+        "type": "rect", "fill": "#3b82f6", "corner_radius": 24 },
+      { "id": "title", "x": 96, "y": 34, "width": "hug", "height": "hug",
+        "type": "text", "text": "Hello Slint", "font_size": 20, "font_weight": 700, "color": "#111827" },
+      { "id": "subtitle", "x": 96, "y": 64, "width": "hug", "height": "hug",
+        "type": "text", "text": "自由配置のテキスト", "font_size": 14, "color": "#6b7280" },
+      { "id": "photo", "x": 16, "y": 152, "width": {"fixed": 128}, "height": {"fixed": 128},
+        "type": "image", "src": "../assets/sample.png" },
+      { "id": "overlay", "x": 160, "y": 152, "width": {"fixed": 224}, "height": {"fixed": 128},
+        "type": "rect", "fill": "#10b98180" },
+      { "id": "fractional", "x": 168.5, "y": 160.25, "width": {"fixed": 40.5}, "height": {"fixed": 40.5},
+        "type": "rect", "fill": "#ef4444", "corner_radius": 6.5 }
+    ]
+  }
+}

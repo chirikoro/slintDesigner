@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "name": "TextWrapJa",
+  "font_family": "Noto Sans JP",
+  "root": {
+    "id": "page", "width": {"fixed": 400}, "height": {"fixed": 560},
+    "type": "frame", "fill": "#ffffff",
+    "children": [
+      { "id": "paragraph", "x": 16, "y": 16, "width": {"fixed": 368}, "height": "hug",
+        "type": "text", "wrap": true, "font_size": 16, "color": "#111827",
+        "text": "Slint は宣言的な GUI ツールキットです。この段落は、日本語の長い文章が指定した幅で正しく折り返されるかを確かめるためのものです。英数字の Slint や 60fps、2026年12月16日 が混ざっても、改行位置が一致することを期待します。" },
+      { "id": "long-word", "x": 16, "y": 180, "width": {"fixed": 200}, "height": "hug",
+        "type": "text", "wrap": true, "font_size": 14, "color": "#374151",
+        "text": "英単語 internationalization と URL https://example.com/very/long/path/to/resource の折り返し。" },
+      { "id": "kinsoku", "x": 16, "y": 300, "width": {"fixed": 120}, "height": "hug",
+        "type": "text", "wrap": true, "font_size": 20, "font_weight": 700, "color": "#1f2937",
+        "text": "これは、禁則処理（行頭禁則）のテストです。「括弧」や！？の扱い。" },
+      { "id": "single-line", "x": 16, "y": 500, "width": "hug", "height": "hug",
+        "type": "text", "font_size": 24, "color": "#2563eb",
+        "text": "改行なしの一行テキスト Mixed 123" },
+      { "id": "explicit-newline", "x": 240, "y": 180, "width": "hug", "height": "hug",
+        "type": "text", "font_size": 14, "color": "#6b7280",
+        "text": "明示的な\n改行を\n含む文字" }
+    ]
+  }
+}

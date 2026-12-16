@@ -1,0 +1,9 @@
+{
+  "name": "sd-poc-web",
+  "private": true,
+  "type": "module",
+  "description": "技術検証用の Web 側。WebKit での確認に playwright-core を使う（ブラウザ本体は Playwright のキャッシュを使う）",
+  "devDependencies": {
+    "playwright-core": "1.60.0"
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "name": "NestedStack",
+  "font_family": "Noto Sans JP",
+  "root": {
+    "id": "page", "width": {"fixed": 400}, "height": {"fixed": 440},
+    "type": "frame", "fill": "#eef2ff",
+    "layout": { "mode": "stack", "direction": "vertical", "spacing": 12,
+                "padding": {"top": 16, "right": 16, "bottom": 16, "left": 16} },
+    "children": [
+      { "id": "header", "width": "fill", "height": "hug",
+        "type": "frame", "fill": "#ffffff", "corner_radius": 8,
+        "layout": { "mode": "stack", "direction": "horizontal", "spacing": 8,
+                    "padding": {"top": 12, "right": 12, "bottom": 12, "left": 12} },
+        "children": [
+          { "id": "header-icon", "width": {"fixed": 32}, "height": {"fixed": 32},
+            "type": "rect", "fill": "#6366f1", "corner_radius": 6 },
+          { "id": "header-title", "width": "hug", "height": "hug",
+            "type": "text", "text": "ヘッダー", "font_size": 16, "font_weight": 700, "color": "#111827" },
+          { "id": "header-desc", "width": "fill", "height": "hug",
+            "type": "text", "wrap": true, "text": "右側に広がり、長ければ折り返すテキスト", "font_size": 13, "color": "#6b7280" }
+        ] },
+      { "id": "row-center", "width": "fill", "height": {"fixed": 56},
+        "type": "frame", "fill": "#ffffff",
+        "layout": { "mode": "stack", "direction": "horizontal", "spacing": 8, "align": "center" },
+        "children": [
+          { "id": "dot-1", "width": {"fixed": 40}, "height": {"fixed": 40}, "type": "rect", "fill": "#f59e0b", "corner_radius": 20 },
+          { "id": "dot-2", "width": {"fixed": 40}, "height": {"fixed": 40}, "type": "rect", "fill": "#10b981", "corner_radius": 20 },
+          { "id": "dot-3", "width": {"fixed": 40}, "height": {"fixed": 40}, "type": "rect", "fill": "#ef4444", "corner_radius": 20 }
+        ] },
+      { "id": "row-between", "width": "fill", "height": "hug",
+        "type": "frame", "fill": "#ffffff",
+        "layout": { "mode": "stack", "direction": "horizontal", "align": "space_between",
+                    "padding": {"top": 8, "right": 8, "bottom": 8, "left": 8} },
+        "children": [
+          { "id": "left", "width": "hug", "height": "hug", "type": "text", "text": "左", "font_size": 14, "color": "#111827" },
+          { "id": "middle", "width": "hug", "height": "hug", "type": "text", "text": "中央", "font_size": 14, "color": "#111827" },
+          { "id": "right", "width": "hug", "height": "hug", "type": "text", "text": "右", "font_size": 14, "color": "#111827" }
+        ] },
+      { "id": "column", "width": {"fixed": 200}, "height": "fill",
+        "type": "frame", "fill": "#ffffff",
+        "layout": { "mode": "stack", "direction": "vertical", "spacing": 4,
+                    "padding": {"top": 8, "right": 8, "bottom": 8, "left": 8} },
+        "children": [
+          { "id": "bar-full", "width": "fill", "height": {"fixed": 24}, "type": "rect", "fill": "#a5b4fc" },
+          { "id": "bar-fixed", "width": {"fixed": 100}, "height": {"fixed": 24}, "type": "rect", "fill": "#818cf8" },
+          { "id": "column-text", "width": "hug", "height": "hug", "type": "text", "text": "縦並びの中の文字", "font_size": 14, "color": "#111827" }
+        ] }
+    ]
+  }
+}

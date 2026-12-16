@@ -1,0 +1,17 @@
+[package]
+name = "sd-wasm"
+description = "sd-core をブラウザから呼ぶための WASM の窓口"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sd-core = { path = "../sd-core" }
+wasm-bindgen = "0.2"
+
+[package.metadata.wasm-pack.profile.release]
+# 最適化ツール（wasm-opt）の自動ダウンロードを避ける。サイズの最適化は後で検討する。
+wasm-opt = false

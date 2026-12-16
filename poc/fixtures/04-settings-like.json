@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "name": "SettingsLike",
+  "font_family": "Noto Sans JP",
+  "root": {
+    "id": "page", "width": {"fixed": 360}, "height": {"fixed": 480},
+    "type": "frame", "fill": "#ffffff",
+    "layout": { "mode": "stack", "direction": "vertical", "spacing": 16,
+                "padding": {"top": 24, "right": 24, "bottom": 24, "left": 24} },
+    "children": [
+      { "id": "heading", "width": "hug", "height": "hug",
+        "type": "text", "text": "設定", "font_size": 22, "font_weight": 700, "color": "#111827" },
+      { "id": "card", "width": "fill", "height": "hug",
+        "type": "frame", "fill": "#f9fafb", "corner_radius": 12,
+        "layout": { "mode": "stack", "direction": "vertical", "spacing": 12,
+                    "padding": {"top": 16, "right": 16, "bottom": 16, "left": 16} },
+        "children": [
+          { "id": "notify-row", "width": "fill", "height": "hug", "type": "frame",
+            "layout": { "mode": "stack", "direction": "horizontal", "spacing": 12 },
+            "children": [
+              { "id": "notify-label", "width": "fill", "height": "hug",
+                "type": "text", "text": "通知を受け取る", "font_size": 15, "color": "#111827" },
+              { "id": "notify-switch", "width": {"fixed": 44}, "height": {"fixed": 24},
+                "type": "frame", "fill": "#3b82f6", "corner_radius": 12,
+                "children": [
+                  { "id": "notify-knob", "x": 22, "y": 2, "width": {"fixed": 20}, "height": {"fixed": 20},
+                    "type": "rect", "fill": "#ffffff", "corner_radius": 10 }
+                ] }
+            ] },
+          { "id": "dark-row", "width": "fill", "height": "hug", "type": "frame",
+            "layout": { "mode": "stack", "direction": "horizontal", "spacing": 12 },
+            "children": [
+              { "id": "dark-label", "width": "fill", "height": "hug",
+                "type": "text", "text": "ダークモード", "font_size": 15, "color": "#111827" },
+              { "id": "dark-switch", "width": {"fixed": 44}, "height": {"fixed": 24},
+                "type": "frame", "fill": "#d1d5db", "corner_radius": 12,
+                "children": [
+                  { "id": "dark-knob", "x": 2, "y": 2, "width": {"fixed": 20}, "height": {"fixed": 20},
+                    "type": "rect", "fill": "#ffffff", "corner_radius": 10 }
+                ] }
+            ] },
+          { "id": "name-field", "width": "fill", "height": "hug", "type": "frame",
+            "layout": { "mode": "stack", "direction": "vertical", "spacing": 6 },
+            "children": [
+              { "id": "name-label", "width": "hug", "height": "hug",
+                "type": "text", "text": "表示名", "font_size": 13, "color": "#6b7280" },
+              { "id": "name-input", "width": "fill", "height": {"fixed": 40},
+                "type": "frame", "fill": "#ffffff", "corner_radius": 8,
+                "layout": { "mode": "stack", "direction": "horizontal",
+                            "padding": {"top": 10, "right": 12, "bottom": 10, "left": 12} },
+                "children": [
+                  { "id": "name-value", "width": "fill", "height": "hug",
+                    "type": "text", "text": "ゲスト", "font_size": 15, "color": "#111827" }
+                ] }
+            ] }
+        ] },
+      { "id": "actions", "width": "fill", "height": "hug", "type": "frame",
+        "layout": { "mode": "stack", "direction": "horizontal", "spacing": 8, "align": "end" },
+        "children": [
+          { "id": "cancel-button", "width": "hug", "height": "hug",
+            "type": "frame", "fill": "#e5e7eb", "corner_radius": 8,
+            "layout": { "mode": "stack", "direction": "horizontal",
+                        "padding": {"top": 8, "right": 16, "bottom": 8, "left": 16} },
+            "children": [
+              { "id": "cancel-label", "width": "hug", "height": "hug",
+                "type": "text", "text": "キャンセル", "font_size": 14, "color": "#111827" }
+            ] },
+          { "id": "save-button", "width": "hug", "height": "hug",
+            "type": "frame", "fill": "#2563eb", "corner_radius": 8,
+            "layout": { "mode": "stack", "direction": "horizontal",
+                        "padding": {"top": 8, "right": 16, "bottom": 8, "left": 16} },
+            "children": [
+              { "id": "save-label", "width": "hug", "height": "hug",
+                "type": "text", "text": "保存", "font_size": 14, "font_weight": 700, "color": "#ffffff" }
+            ] }
+        ] }
+    ]
+  }
+}
