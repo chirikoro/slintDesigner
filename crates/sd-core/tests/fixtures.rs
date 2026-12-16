@@ -23,6 +23,20 @@ fn all_fixtures_generate_slint() {
             .unwrap_or_else(|issues| panic!("{}: {issues:?}", path.display()));
         assert!(out.contains(&format!("export component {} inherits Rectangle", doc.name)));
         assert!(!out.contains("inherits Window"), "組み込み用のファイルに Window を含めない");
+        for a in sd_core::api(&doc) {
+            let decl = match a.kind {
+                sd_core::ApiKind::Callback => format!("callback {}();", a.name),
+                sd_core::ApiKind::In => format!("in property <{}> {}:", a.ty, a.name),
+                sd_core::ApiKind::InOut => format!("in-out property <{}> {}:", a.ty, a.name),
+            };
+            assert!(out.contains(&decl), "{}: {decl} がありません", path.display());
+            assert!(
+                out.contains(&format!("root.{}", a.name)),
+                "{}: {} がどこにもつながっていません",
+                path.display(),
+                a.name
+            );
+        }
     }
 }
 

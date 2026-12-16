@@ -7,6 +7,7 @@ pub mod color;
 pub mod editor;
 pub mod model;
 pub mod slint;
+pub mod style;
 pub mod text;
 pub mod validate;
 pub mod widget;
@@ -14,7 +15,7 @@ pub mod widget;
 pub use color::Color;
 pub use editor::{EditError, Editor};
 pub use model::*;
-pub use slint::{SlintOptions, to_slint};
+pub use slint::{Api, ApiKind, SlintOptions, api, to_slint};
 pub use text::TextLayouter;
 pub use validate::{Issue, validate};
 

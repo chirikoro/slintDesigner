@@ -42,7 +42,8 @@ fn issues_text(issues: Vec<sd_core::Issue>) -> String {
 
 #[tauri::command]
 async fn open_document(app: AppHandle) -> Result<Option<Opened>> {
-    let Some(file) = app.dialog().file().add_filter("slintDesigner の文書", &["json"]).blocking_pick_file() else {
+    let Some(file) = app.dialog().file().add_filter("slintDesigner の文書", &["json"]).blocking_pick_file()
+    else {
         return Ok(None);
     };
     let path = file.into_path().map_err(err)?;
@@ -107,12 +108,16 @@ async fn export_slint(app: AppHandle, json: String, doc_path: Option<String>) ->
     let doc = parse(&json)?;
     let doc_dir = doc_path.as_deref().map(|p| Path::new(p).parent().unwrap_or(Path::new("/")).to_path_buf());
     if doc_dir.is_none() && has_images(&doc.root) {
-        return Err("画像を含む文書は、先に保存してから書き出してください（画像の場所を文書の場所から決めるため）".into());
+        return Err(
+            "画像を含む文書は、先に保存してから書き出してください（画像の場所を文書の場所から決めるため）"
+                .into(),
+        );
     }
     // 先に検証して、書き出せないなら保存先を尋ねない
     sd_core::to_slint(&doc, &SlintOptions::default()).map_err(issues_text)?;
 
-    let mut dialog = app.dialog().file().add_filter("Slint", &["slint"]).set_file_name(format!("{}.slint", doc.name));
+    let mut dialog =
+        app.dialog().file().add_filter("Slint", &["slint"]).set_file_name(format!("{}.slint", doc.name));
     if let Some(dir) = &doc_dir {
         dialog = dialog.set_directory(dir);
     }
@@ -135,7 +140,9 @@ async fn export_slint(app: AppHandle, json: String, doc_path: Option<String>) ->
 /// 画像を選ぶ。文書のフォルダの外にあれば、文書のフォルダの images/ に写す。文書からの相対パスを返す。
 #[tauri::command]
 async fn pick_image(app: AppHandle, doc_path: String) -> Result<Option<String>> {
-    let Some(file) = app.dialog().file().add_filter("画像", &["png", "jpg", "jpeg", "svg"]).blocking_pick_file() else {
+    let Some(file) =
+        app.dialog().file().add_filter("画像", &["png", "jpg", "jpeg", "svg"]).blocking_pick_file()
+    else {
         return Ok(None);
     };
     let src = file.into_path().map_err(err)?;
@@ -249,7 +256,13 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Mutex::new(None::<Preview>))
-        .invoke_handler(tauri::generate_handler![open_document, save_document, export_slint, pick_image, preview])
+        .invoke_handler(tauri::generate_handler![
+            open_document,
+            save_document,
+            export_slint,
+            pick_image,
+            preview
+        ])
         .run(tauri::generate_context!())
         .expect("アプリを起動できませんでした");
 }

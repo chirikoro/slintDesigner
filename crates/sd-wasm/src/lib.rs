@@ -84,7 +84,14 @@ impl Editor {
 
     /// 位置と大きさの決め方を変える。`width`・`height` は保存形式と同じ JSON（`{"fixed": 10}`、`"hug"`、`"fill"`）。
     #[wasm_bindgen(js_name = setGeometry)]
-    pub fn set_geometry(&mut self, id: &str, x: f32, y: f32, width: &str, height: &str) -> Result<(), JsError> {
+    pub fn set_geometry(
+        &mut self,
+        id: &str,
+        x: f32,
+        y: f32,
+        width: &str,
+        height: &str,
+    ) -> Result<(), JsError> {
         let width = serde_json::from_str(width).map_err(js_err)?;
         let height = serde_json::from_str(height).map_err(js_err)?;
         self.0.set_geometry(id, sd_core::editor::Geometry { x, y, width, height }).map_err(js_err)
@@ -93,6 +100,13 @@ impl Editor {
     /// 子要素以外の値をまとめて置き換える。`json` は要素1つ分の保存形式（子要素は無視する）。
     pub fn update(&mut self, id: &str, json: &str) -> Result<(), JsError> {
         self.0.update(id, serde_json::from_str(json).map_err(js_err)?).map_err(js_err)
+    }
+
+    /// 共有スタイルの一覧を置き換える。`json` は保存形式の `styles`。使っている要素には新しい値が反映される。
+    /// 消したスタイルを使っていた値は、今の値のままスタイルから外れる。
+    #[wasm_bindgen(js_name = setStyles)]
+    pub fn set_styles(&mut self, json: &str) -> Result<(), JsError> {
+        self.0.set_styles(serde_json::from_str(json).map_err(js_err)?).map_err(js_err)
     }
 
     /// 要素（子要素を含む JSON）を `parent` の `index` 番目に入れる。
@@ -152,7 +166,12 @@ impl Editor {
     /// 書き出せない場合は、問題の一覧（改行区切り）をエラーにする。
     #[wasm_bindgen(js_name = toSlint)]
     pub fn to_slint(&self, asset_prefix: &str, font_imports: Vec<String>) -> Result<String, JsError> {
-        let opts = sd_core::SlintOptions { asset_prefix: asset_prefix.into(), font_imports, probe: false, preview_window: false };
+        let opts = sd_core::SlintOptions {
+            asset_prefix: asset_prefix.into(),
+            font_imports,
+            probe: false,
+            preview_window: false,
+        };
         sd_core::to_slint(self.0.document(), &opts).map_err(|issues| {
             let list: Vec<String> = issues.iter().map(|i| i.to_string()).collect();
             JsError::new(&list.join("\n"))
@@ -206,6 +225,43 @@ pub fn check_path() -> String {
 /// 新しく置く同梱部品の要素（JSON）。`kind` は button、switch、checkbox、text_input、slider。
 #[wasm_bindgen(js_name = newWidget)]
 pub fn new_widget(kind: &str, id: &str) -> Result<String, JsError> {
-    let kind: sd_core::WidgetKind = serde_json::from_value(serde_json::Value::String(kind.into())).map_err(js_err)?;
+    let kind: sd_core::WidgetKind =
+        serde_json::from_value(serde_json::Value::String(kind.into())).map_err(js_err)?;
     Ok(serde_json::to_string(&sd_core::Widget::new_node(kind, id.into())).expect("Node は常に JSON にできる"))
+}
+
+/// 要素で公開できる対象。`[{"target": "text", "label": "文字", "kind": "in", "type": "string"}, ...]`
+#[wasm_bindgen(js_name = exposeTargets)]
+pub fn expose_targets(node_json: &str) -> Result<String, JsError> {
+    let node: sd_core::Node = serde_json::from_str(node_json).map_err(js_err)?;
+    let list: Vec<serde_json::Value> = node
+        .expose_targets()
+        .iter()
+        .map(|&t| {
+            let a = sd_core::Api::of(&node, &sd_core::Expose { target: t, name: String::new() });
+            serde_json::json!({
+                "target": t,
+                "label": t.label(),
+                "kind": match a.kind {
+                    sd_core::ApiKind::In => "in",
+                    sd_core::ApiKind::InOut => "in-out",
+                    sd_core::ApiKind::Callback => "callback",
+                },
+                "type": a.ty,
+            })
+        })
+        .collect();
+    Ok(serde_json::Value::Array(list).to_string())
+}
+
+/// 公開名として使えるか（重複は確かめない）。
+#[wasm_bindgen(js_name = isExposeName)]
+pub fn is_expose_name(name: &str) -> bool {
+    sd_core::validate::is_expose_name(name)
+}
+
+/// 共有スタイルの名前として使えるか（重複は確かめない）。
+#[wasm_bindgen(js_name = isStyleName)]
+pub fn is_style_name(name: &str) -> bool {
+    sd_core::validate::is_style_name(name)
 }

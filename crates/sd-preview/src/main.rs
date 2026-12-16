@@ -11,7 +11,7 @@
 //! 別のプロセスにしている。標準入力が閉じたら（エディタが終わったら）終了する。
 
 use serde::Deserialize;
-use slint_interpreter::{ComponentHandle, ComponentInstance, Compiler, DiagnosticLevel};
+use slint_interpreter::{Compiler, ComponentHandle, ComponentInstance, DiagnosticLevel};
 use std::cell::RefCell;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -40,11 +40,8 @@ fn reply(errors: &[String]) {
 fn show(req: Request) -> Result<(), Vec<String>> {
     let compiler = Compiler::default();
     let result = spin_on::spin_on(compiler.build_from_source(req.source, req.path));
-    let errors: Vec<String> = result
-        .diagnostics()
-        .filter(|d| d.level() == DiagnosticLevel::Error)
-        .map(|d| d.to_string())
-        .collect();
+    let errors: Vec<String> =
+        result.diagnostics().filter(|d| d.level() == DiagnosticLevel::Error).map(|d| d.to_string()).collect();
     if !errors.is_empty() {
         return Err(errors);
     }

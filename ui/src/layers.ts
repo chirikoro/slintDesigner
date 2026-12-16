@@ -53,6 +53,13 @@ export class Layers {
       const label = document.createElement("span");
       label.textContent = n.name || (n.type === "text" ? n.text.split("\n")[0].slice(0, 24) : n.id);
       row.append(icon, label);
+      if (n.expose?.length) {
+        const mark = document.createElement("span");
+        mark.className = "layer-expose";
+        mark.textContent = "⇄";
+        mark.title = "アプリとの接点: " + n.expose.map((e) => e.name).join(", ");
+        row.append(mark);
+      }
       if (parent && layoutOf(parent).mode === "stack") row.title = "縦横の並びの中の要素";
       row.addEventListener("click", (e) => {
         if (e.shiftKey) {

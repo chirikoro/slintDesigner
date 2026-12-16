@@ -2,12 +2,26 @@
   "version": 1,
   "name": "Widgets",
   "font_family": "Noto Sans JP",
+  "styles": {
+    "colors": [
+      { "id": "primary", "name": "primary", "values": { "default": "#2563eb" } },
+      { "id": "primary-hover", "name": "primary-hover", "values": { "default": "#1d4ed8" } },
+      { "id": "primary-pressed", "name": "primary-pressed", "values": { "default": "#1e40af" } },
+      { "id": "ink", "name": "ink", "values": { "default": "#111827" } }
+    ],
+    "texts": [
+      { "id": "button-label", "name": "button-label", "values": { "default": { "font_size": 14, "font_weight": 700 } } }
+    ]
+  },
   "root": {
     "id": "page", "width": {"fixed": 400}, "height": {"fixed": 320},
     "type": "frame", "fill": "#ffffff",
     "children": [
       { "id": "save", "x": 16, "y": 16, "width": {"fixed": 120}, "height": {"fixed": 40},
         "type": "widget", "widget": "button", "text": "保存する",
+        "expose": [{ "target": "clicked", "name": "save-clicked" }, { "target": "enabled", "name": "can-save" }, { "target": "text", "name": "save-label" }],
+        "style_refs": { "parts.body.fill": "primary", "parts.label.text": "button-label",
+                        "states.hover.body.fill": "primary-hover", "states.pressed.body.fill": "primary-pressed" },
         "states": {
           "hover": { "body": { "fill": "#1d4ed8" } },
           "pressed": { "body": { "fill": "#1e40af" }, "label": { "color": "#dbeafe" } },
@@ -15,25 +29,32 @@
       { "id": "hug_button", "x": 152, "y": 16, "width": "hug", "height": {"fixed": 40},
         "type": "widget", "widget": "button", "text": "キャンセル",
         "padding": { "left": 16, "right": 16 },
-        "parts": { "body": { "fill": "#e5e7eb" }, "label": { "color": "#111827" } } },
+        "parts": { "body": { "fill": "#e5e7eb" }, "label": { "color": "#111827" } },
+        "style_refs": { "parts.label.color": "ink" } },
       { "id": "notify", "x": 16, "y": 80, "width": {"fixed": 44}, "height": {"fixed": 24},
         "type": "widget", "widget": "switch", "checked": true,
-        "states": { "on": { "track": { "fill": "#2563eb" } } } },
+        "expose": [{ "target": "value", "name": "notify-on" }, { "target": "visible", "name": "show-notify" }],
+        "states": { "on": { "track": { "fill": "#2563eb" } } }, "style_refs": { "states.on.track.fill": "primary" } },
       { "id": "dark", "x": 76, "y": 80, "width": {"fixed": 44}, "height": {"fixed": 24},
         "type": "widget", "widget": "switch",
         "states": { "on": { "track": { "fill": "#2563eb" } } } },
       { "id": "agree", "x": 16, "y": 124, "width": {"fixed": 20}, "height": {"fixed": 20},
         "type": "widget", "widget": "checkbox", "checked": true,
-        "states": { "on": { "box": { "fill": "#2563eb", "border": { "width": 1.5, "color": "#2563eb" } } } } },
+        "expose": [{ "target": "value", "name": "agreed" }],
+        "states": { "on": { "box": { "fill": "#2563eb", "border": { "width": 1.5, "color": "#2563eb" } } } },
+        "style_refs": { "states.on.box.fill": "primary", "states.on.box.border": "primary" } },
       { "id": "agree2", "x": 52, "y": 124, "width": {"fixed": 20}, "height": {"fixed": 20},
         "type": "widget", "widget": "checkbox" },
       { "id": "user", "x": 16, "y": 164, "width": {"fixed": 240}, "height": {"fixed": 36},
-        "type": "widget", "widget": "text_input", "text": "ゲスト", "padding": { "left": 10, "right": 10 },
-        "states": { "focused": { "field": { "border": { "width": 1, "color": "#2563eb" } } } } },
+        "type": "widget", "widget": "text_input", "text": "ゲスト",
+        "expose": [{ "target": "value", "name": "user-name" }], "padding": { "left": 10, "right": 10 },
+        "states": { "focused": { "field": { "border": { "width": 1, "color": "#2563eb" } } } },
+        "style_refs": { "states.focused.field.border": "primary" } },
       { "id": "empty_input", "x": 16, "y": 212, "width": {"fixed": 240}, "height": {"fixed": 36},
         "type": "widget", "widget": "text_input", "placeholder": "名前を入力", "padding": { "left": 10, "right": 10 } },
       { "id": "volume", "x": 16, "y": 268, "width": {"fixed": 200}, "height": {"fixed": 24},
-        "type": "widget", "widget": "slider", "value": 30 }
+        "type": "widget", "widget": "slider", "value": 30,
+        "expose": [{ "target": "value", "name": "volume" }, { "target": "enabled", "name": "volume-enabled" }] }
     ]
   }
 }

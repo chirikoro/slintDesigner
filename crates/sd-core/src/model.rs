@@ -1,6 +1,4 @@
 //! 保存形式（バージョン番号付きの JSON）と同じ形のデータモデル。
-//!
-//! 状態、公開する接点、共有スタイルは後の段階で足す。
 
 use crate::color::Color;
 use serde::{Deserialize, Serialize};
@@ -17,8 +15,65 @@ pub struct Document {
     /// 画面全体で使うフォント名。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_family: Option<String>,
+    /// 共有スタイル（色と文字）。
+    #[serde(default, skip_serializing_if = "Styles::is_empty")]
+    pub styles: Styles,
     /// 最上位の要素。サイズ固定のフレームに限る。
     pub root: Node,
+}
+
+/// 今のところ唯一のテーマ。スタイルの値は「テーマ名と値の組」で持ち、後でテーマを増やせるようにする。
+pub const DEFAULT_THEME: &str = "default";
+
+/// 共有スタイル。要素は `style_refs` で ID を指して使う。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Styles {
+    /// 色（単色またはグラデーション）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<Style<Paint>>,
+    /// 文字（大きさと太さ）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub texts: Vec<Style<TextStyle>>,
+}
+
+impl Styles {
+    pub fn is_empty(&self) -> bool {
+        self.colors.is_empty() && self.texts.is_empty()
+    }
+
+    pub fn color(&self, id: &str) -> Option<&Style<Paint>> {
+        self.colors.iter().find(|s| s.id == id)
+    }
+
+    pub fn text(&self, id: &str) -> Option<&Style<TextStyle>> {
+        self.texts.iter().find(|s| s.id == id)
+    }
+}
+
+/// 共有スタイル 1つ。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Style<V> {
+    /// 変わらない ID。要素からはこれで指す。
+    pub id: String,
+    /// 書き出すときの名前（`<文書名>Styles.<name>`）。変えても要素側は直さなくてよい。
+    pub name: String,
+    /// テーマ名 → 値。今は [`DEFAULT_THEME`] だけ。
+    pub values: BTreeMap<String, V>,
+}
+
+impl<V> Style<V> {
+    /// 今のテーマでの値。検証していない文書では無いこともある。
+    pub fn value(&self) -> Option<&V> {
+        self.values.get(DEFAULT_THEME)
+    }
+}
+
+/// 文字スタイルの値。フォントは文書全体で1つ（`font_family`）。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TextStyle {
+    pub font_size: f32,
+    #[serde(default = "default_weight")]
+    pub font_weight: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -38,8 +93,55 @@ pub struct Node {
     /// 不透明度（0〜1）。子要素を含めた全体に掛かる。
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub opacity: f32,
+    /// アプリとの接点。アプリ側のコードから読み書きできるようにする値と、知らせる操作。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expose: Vec<Expose>,
+    /// 共有スタイルを使う値: 値の場所（例: `fill`、`parts.body.fill`、`states.hover.body.fill`）→ スタイルの ID。
+    /// 値そのものも要素に書き写して持つ（描画はスタイルを見なくてよい）。場所の書き方は `style.rs`。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub style_refs: BTreeMap<String, String>,
     #[serde(flatten)]
     pub kind: NodeKind,
+}
+
+/// アプリとの接点 1つ。`name` は書き出すコンポーネントのプロパティ名（コールバック名）になる。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Expose {
+    pub target: ExposeTarget,
+    /// 公開名。表示名や ID とは別に持ち、要素の ID を変えなくても変えられる。
+    pub name: String,
+}
+
+/// 公開できる対象。要素の種類によって使えるものが決まる（[`Node::expose_targets`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExposeTarget {
+    /// 文字（文字要素、ボタンの文字）。アプリから変えられる。
+    Text,
+    /// 画像。アプリから変えられる。
+    Image,
+    /// 表示/非表示。アプリから変えられる。
+    Visible,
+    /// 操作できるか（部品）。アプリから変えられる。
+    Enabled,
+    /// 押されたら知らせる（ボタン）。
+    Clicked,
+    /// 部品の現在の値（オン/オフ、入力された文字、数値）。利用者の操作でも変わる。
+    Value,
+}
+
+impl ExposeTarget {
+    /// 画面に出す名前。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Text => "文字",
+            Self::Image => "画像",
+            Self::Visible => "表示/非表示",
+            Self::Enabled => "操作できるか",
+            Self::Clicked => "押されたら知らせる",
+            Self::Value => "現在の値",
+        }
+    }
 }
 
 impl Node {
@@ -62,6 +164,25 @@ impl Node {
             Axis::Horizontal => self.width,
             Axis::Vertical => self.height,
         }
+    }
+
+    /// この要素で公開できる対象。
+    pub fn expose_targets(&self) -> &'static [ExposeTarget] {
+        use ExposeTarget::*;
+        match &self.kind {
+            NodeKind::Frame(_) | NodeKind::Rect(_) => &[Visible],
+            NodeKind::Text(_) => &[Text, Visible],
+            NodeKind::Image(_) => &[Image, Visible],
+            NodeKind::Widget(w) => match w.widget {
+                WidgetKind::Button => &[Text, Clicked, Enabled, Visible],
+                _ => &[Value, Enabled, Visible],
+            },
+        }
+    }
+
+    /// 対象を公開しているときの公開名。
+    pub fn exposed(&self, target: ExposeTarget) -> Option<&str> {
+        self.expose.iter().find(|e| e.target == target).map(|e| e.name.as_str())
     }
 
     /// 子の大きさから自分の大きさを決められるか（「内容に合わせる」が使えるか）。
@@ -207,7 +328,9 @@ pub struct Shape {
 pub enum Paint {
     Solid(Color),
     /// JSON では `{"linear_gradient": {...}}`。
-    LinearGradient { linear_gradient: LinearGradient },
+    LinearGradient {
+        linear_gradient: LinearGradient,
+    },
 }
 
 impl From<Color> for Paint {

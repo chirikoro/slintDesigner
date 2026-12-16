@@ -68,7 +68,9 @@ impl WidgetKind {
         let white = Color::rgb(255, 255, 255);
         let shadow = Some(Shadow { x: 0.0, y: 1.0, blur: 3.0, color: Color { r: 0, g: 0, b: 0, a: 0x40 } });
         match (self, part) {
-            (Self::Button, "body") => PartStyle { fill: fill(blue), corner_radius: Some(8.0), ..Default::default() },
+            (Self::Button, "body") => {
+                PartStyle { fill: fill(blue), corner_radius: Some(8.0), ..Default::default() }
+            }
             (Self::Button, "label") => PartStyle {
                 color: Some(white),
                 font_size: Some(14.0),
@@ -93,7 +95,9 @@ impl WidgetKind {
                 border: Some(Border { width: 1.5, color: Color::rgb(0x9c, 0xa3, 0xaf) }),
                 ..Default::default()
             },
-            (Self::Checkbox, "check") => PartStyle { color: Some(white), stroke_width: Some(2.0), ..Default::default() },
+            (Self::Checkbox, "check") => {
+                PartStyle { color: Some(white), stroke_width: Some(2.0), ..Default::default() }
+            }
             (Self::TextInput, "field") => PartStyle {
                 fill: fill(white),
                 corner_radius: Some(6.0),
@@ -106,14 +110,18 @@ impl WidgetKind {
                 font_weight: Some(400),
                 ..Default::default()
             },
-            (Self::TextInput, "placeholder") => PartStyle { color: Some(Color::rgb(0x9c, 0xa3, 0xaf)), ..Default::default() },
+            (Self::TextInput, "placeholder") => {
+                PartStyle { color: Some(Color::rgb(0x9c, 0xa3, 0xaf)), ..Default::default() }
+            }
             (Self::Slider, "track") => PartStyle {
                 fill: fill(Color::rgb(0xe5, 0xe7, 0xeb)),
                 corner_radius: Some(2.0),
                 size: Some(4.0),
                 ..Default::default()
             },
-            (Self::Slider, "fill") => PartStyle { fill: fill(blue), corner_radius: Some(2.0), ..Default::default() },
+            (Self::Slider, "fill") => {
+                PartStyle { fill: fill(blue), corner_radius: Some(2.0), ..Default::default() }
+            }
             (Self::Slider, "knob") => PartStyle {
                 fill: fill(white),
                 corner_radius: Some(9.0),
@@ -136,9 +144,17 @@ impl WidgetKind {
             (Self::Button, "disabled", "body") => fill(Color::rgb(0x93, 0xc5, 0xfd)),
             (Self::Switch, "on", "track") => fill(blue),
             (Self::Switch, "disabled", "track") => fill(Color::rgb(0xe5, 0xe7, 0xeb)),
-            (Self::Checkbox, "on", "box") => PartStyle { fill: Some(blue.into()), border: Some(Border { width: 1.5, color: blue }), ..Default::default() },
-            (Self::Checkbox, "hover", "box") => PartStyle { border: Some(Border { width: 1.5, color: blue }), ..Default::default() },
-            (Self::TextInput, "focused", "field") => PartStyle { border: Some(Border { width: 1.0, color: blue }), ..Default::default() },
+            (Self::Checkbox, "on", "box") => PartStyle {
+                fill: Some(blue.into()),
+                border: Some(Border { width: 1.5, color: blue }),
+                ..Default::default()
+            },
+            (Self::Checkbox, "hover", "box") => {
+                PartStyle { border: Some(Border { width: 1.5, color: blue }), ..Default::default() }
+            }
+            (Self::TextInput, "focused", "field") => {
+                PartStyle { border: Some(Border { width: 1.0, color: blue }), ..Default::default() }
+            }
             (Self::TextInput, "disabled", "field") => fill(Color::rgb(0xf3, 0xf4, 0xf6)),
             (Self::Slider, "disabled", "fill") => fill(Color::rgb(0x93, 0xc5, 0xfd)),
             _ => return None,
@@ -162,7 +178,9 @@ impl Widget {
         }
         let (text, placeholder, padding) = match kind {
             WidgetKind::Button => ("ボタン", "", Padding { top: 0.0, right: 16.0, bottom: 0.0, left: 16.0 }),
-            WidgetKind::TextInput => ("", "入力してください", Padding { top: 0.0, right: 10.0, bottom: 0.0, left: 10.0 }),
+            WidgetKind::TextInput => {
+                ("", "入力してください", Padding { top: 0.0, right: 10.0, bottom: 0.0, left: 10.0 })
+            }
             _ => ("", "", Padding::default()),
         };
         Self {
@@ -191,6 +209,8 @@ impl Widget {
             width: Sizing::Fixed(w),
             height: Sizing::Fixed(h),
             opacity: 1.0,
+            expose: Vec::new(),
+            style_refs: Default::default(),
             kind: NodeKind::Widget(Self::new(kind)),
         }
     }
@@ -235,10 +255,9 @@ pub(crate) fn combinations(kind: WidgetKind) -> Vec<(&'static str, Vec<Cond>, Ve
             ("hover", vec![Hover], vec!["hover"]),
             ("on", vec![On], vec!["on"]),
         ],
-        WidgetKind::TextInput => vec![
-            ("disabled", vec![Disabled], vec!["disabled"]),
-            ("focused", vec![Focused], vec!["focused"]),
-        ],
+        WidgetKind::TextInput => {
+            vec![("disabled", vec![Disabled], vec!["disabled"]), ("focused", vec![Focused], vec!["focused"])]
+        }
     }
 }
 
@@ -271,7 +290,13 @@ mod tests {
     /// どの部品も、新しく置いたままで検証を通り、書き出せる。
     #[test]
     fn new_widgets_are_valid() {
-        let kinds = [WidgetKind::Button, WidgetKind::Switch, WidgetKind::Checkbox, WidgetKind::TextInput, WidgetKind::Slider];
+        let kinds = [
+            WidgetKind::Button,
+            WidgetKind::Switch,
+            WidgetKind::Checkbox,
+            WidgetKind::TextInput,
+            WidgetKind::Slider,
+        ];
         let children = kinds.iter().enumerate().map(|(i, k)| Widget::new_node(*k, format!("w{i}"))).collect();
         let root = Node {
             id: "page".into(),
@@ -281,9 +306,22 @@ mod tests {
             width: Sizing::Fixed(400.0),
             height: Sizing::Fixed(400.0),
             opacity: 1.0,
-            kind: NodeKind::Frame(Frame { shape: Shape::default(), clip: false, layout: Layout::Free, children }),
+            expose: Vec::new(),
+            style_refs: Default::default(),
+            kind: NodeKind::Frame(Frame {
+                shape: Shape::default(),
+                clip: false,
+                layout: Layout::Free,
+                children,
+            }),
         };
-        let doc = Document { version: FORMAT_VERSION, name: "W".into(), font_family: None, root };
+        let doc = Document {
+            version: FORMAT_VERSION,
+            name: "W".into(),
+            font_family: None,
+            styles: Default::default(),
+            root,
+        };
         assert!(validate(&doc).is_empty(), "{:?}", validate(&doc));
         let out = to_slint(&doc, &SlintOptions::default()).unwrap();
         assert!(out.contains("hover when w0-ta.has-hover :"), "{out}");
@@ -293,10 +331,10 @@ mod tests {
     #[test]
     fn states_merge_in_order() {
         let mut w = Widget::new(WidgetKind::Switch);
-        w.states.entry("hover".into()).or_default().insert(
-            "track".into(),
-            PartStyle { corner_radius: Some(2.0), ..Default::default() },
-        );
+        w.states
+            .entry("hover".into())
+            .or_default()
+            .insert("track".into(), PartStyle { corner_radius: Some(2.0), ..Default::default() });
         let s = w.part_in(&["on", "hover"], "track");
         assert_eq!(s.fill, Some(Color::rgb(0x25, 0x63, 0xeb).into()), "オンの色");
         assert_eq!(s.corner_radius, Some(2.0), "ホバーの差分を重ねる");

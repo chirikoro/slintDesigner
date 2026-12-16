@@ -4,7 +4,8 @@
 //! 文書全体を複製・書き出しせず、ID から要素へ直接たどって必要な値だけを変える。
 //! ドラッグのように連続する変更は `begin`〜`commit` で1つの Undo 単位にまとめる。
 
-use crate::model::{Document, Node, NodeKind, Sizing};
+use crate::model::{Document, Node, NodeKind, Sizing, Styles};
+use crate::style;
 use crate::validate::{Issue, validate};
 use std::collections::{HashMap, HashSet};
 
@@ -34,11 +35,32 @@ impl Geometry {
 #[derive(Debug, Clone, PartialEq)]
 enum Change {
     /// 位置と大きさ。ドラッグ中はフレームごとに来るので、軽い形で持つ。
-    Geometry { id: String, before: Geometry, after: Geometry },
+    Geometry {
+        id: String,
+        before: Geometry,
+        after: Geometry,
+    },
     /// 子要素以外のすべての値。`before`・`after` の子要素は常に空。
-    Props { id: String, before: Box<Node>, after: Box<Node> },
-    Insert { parent: String, index: usize, node: Box<Node> },
-    Remove { parent: String, index: usize, node: Box<Node> },
+    Props {
+        id: String,
+        before: Box<Node>,
+        after: Box<Node>,
+    },
+    Insert {
+        parent: String,
+        index: usize,
+        node: Box<Node>,
+    },
+    Remove {
+        parent: String,
+        index: usize,
+        node: Box<Node>,
+    },
+    /// 共有スタイルの一覧。
+    Styles {
+        before: Box<Styles>,
+        after: Box<Styles>,
+    },
 }
 
 impl Change {
@@ -48,6 +70,7 @@ impl Change {
             Self::Props { id, before, after } => Self::Props { id, before: after, after: before },
             Self::Insert { parent, index, node } => Self::Remove { parent, index, node },
             Self::Remove { parent, index, node } => Self::Insert { parent, index, node },
+            Self::Styles { before, after } => Self::Styles { before: after, after: before },
         }
     }
 
@@ -102,7 +125,9 @@ impl std::fmt::Display for EditError {
 }
 
 impl Editor {
-    pub fn new(doc: Document) -> Self {
+    /// 読み込んだ文書の、共有スタイルを使っている値は、スタイルの値にそろえる。
+    pub fn new(mut doc: Document) -> Self {
+        style::sync(&mut doc);
         let mut e = Self { doc, paths: HashMap::new(), undo: Vec::new(), redo: Vec::new(), open: None };
         e.reindex();
         e
@@ -212,6 +237,10 @@ impl Editor {
                 *after = a.clone();
                 true
             }
+            (Some(Change::Styles { after, .. }), Change::Styles { after: a, .. }) => {
+                *after = a.clone();
+                true
+            }
             _ => false,
         };
         if !merged {
@@ -245,7 +274,8 @@ impl Editor {
     /// 要素を指定した位置へ動かす（親が自由配置のときの位置）。
     /// ドラッグ中にフレームごとに呼ばれるので、文書全体の検証はしない（位置は形を壊さない）。
     pub fn move_to(&mut self, id: &str, x: f32, y: f32) -> Result<(), EditError> {
-        let g = Geometry { x, y, ..Geometry::of(self.node(id).ok_or_else(|| EditError::UnknownId(id.into()))?) };
+        let g =
+            Geometry { x, y, ..Geometry::of(self.node(id).ok_or_else(|| EditError::UnknownId(id.into()))?) };
         self.set_geometry_unchecked(id, g)
     }
 
@@ -285,6 +315,9 @@ impl Editor {
     }
 
     /// 子要素以外の値をまとめて置き換える。`node` の子要素は無視する。ID と種類は変えられない。
+    ///
+    /// 共有スタイルを使っている値を直接変えたら、その値はスタイルから外す。
+    /// 新しくスタイルを使うようにした値には、スタイルの値を書き写す。
     pub fn update(&mut self, id: &str, mut node: Node) -> Result<(), EditError> {
         let current = self.node(id).ok_or_else(|| EditError::UnknownId(id.into()))?;
         if node.id != current.id
@@ -296,16 +329,55 @@ impl Editor {
         if let Some(c) = node.children_mut() {
             c.clear();
         }
+        style::reconcile(&self.doc.styles, &before, &mut node);
         if *before == node {
             return Ok(());
         }
         self.change_checked(Change::Props { id: id.to_string(), before, after: Box::new(node) })
     }
 
+    /// 共有スタイルの一覧を置き換える。使っている要素には新しい値を書き写す。
+    /// 消したスタイルを使っていた値は、今の値のままスタイルから外す（1回の Undo 単位）。
+    pub fn set_styles(&mut self, styles: Styles) -> Result<(), EditError> {
+        if styles == self.doc.styles {
+            return Ok(());
+        }
+        let kept = |id: &str| styles.color(id).is_some() || styles.text(id).is_some();
+        let mut detach = Vec::new();
+        fn walk(n: &Node, kept: &dyn Fn(&str) -> bool, out: &mut Vec<String>) {
+            if n.style_refs.values().any(|id| !kept(id)) {
+                out.push(n.id.clone());
+            }
+            n.children().iter().for_each(|c| walk(c, kept, out));
+        }
+        walk(&self.doc.root, &kept, &mut detach);
+
+        let auto = self.open.is_none();
+        self.begin();
+        let result = (|| {
+            for id in detach {
+                let before = Box::new(without_children(self.node(&id).expect("たどった要素はある")));
+                let mut after = before.clone();
+                after.style_refs.retain(|_, s| kept(s));
+                self.change_checked(Change::Props { id, before, after })?;
+            }
+            let before = Box::new(self.doc.styles.clone());
+            self.change_checked(Change::Styles { before, after: Box::new(styles.clone()) })
+        })();
+        match (&result, auto) {
+            (Err(_), true) => self.rollback(),
+            (Ok(()), true) => self.commit(),
+            _ => {}
+        }
+        result
+    }
+
     /// 要素（子要素を含む）を `parent` の `index` 番目に入れる。
     pub fn insert(&mut self, parent: &str, index: usize, node: Node) -> Result<(), EditError> {
         let p = self.node(parent).ok_or_else(|| EditError::UnknownId(parent.into()))?;
-        let NodeKind::Frame(f) = &p.kind else { return Err(EditError::NotAFrame(parent.into())) };
+        let NodeKind::Frame(f) = &p.kind else {
+            return Err(EditError::NotAFrame(parent.into()));
+        };
         let index = index.min(f.children.len());
         self.change_checked(Change::Insert { parent: parent.into(), index, node: Box::new(node) })
     }
@@ -387,6 +459,28 @@ impl Editor {
             }
         }
         reid(&mut copy, &mut taken);
+        // 公開名も重ならないようにする
+        let mut names: HashSet<String> = HashSet::new();
+        fn collect(n: &Node, out: &mut HashSet<String>) {
+            out.extend(n.expose.iter().map(|e| e.name.replace('_', "-")));
+            n.children().iter().for_each(|c| collect(c, out));
+        }
+        collect(&self.doc.root, &mut names);
+        fn rename(n: &mut Node, names: &mut HashSet<String>) {
+            for e in &mut n.expose {
+                let base =
+                    e.name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-' || c == '_').to_string();
+                e.name = (2..)
+                    .map(|k| format!("{base}-{k}"))
+                    .find(|c| !names.contains(&c.replace('_', "-")))
+                    .expect("いつかは空いている");
+                names.insert(e.name.replace('_', "-"));
+            }
+            if let Some(children) = n.children_mut() {
+                children.iter_mut().for_each(|c| rename(c, names));
+            }
+        }
+        rename(&mut copy, &mut names);
         if matches!(
             &self.node(&parent).expect("親はある").kind,
             NodeKind::Frame(f) if matches!(f.layout, crate::Layout::Free)
@@ -420,16 +514,29 @@ impl Editor {
                 let p = self.node_mut(parent).expect("記録した親はある");
                 p.children_mut().expect("親はフレーム").remove(*index);
             }
+            Change::Styles { after, .. } => self.doc.styles = (**after).clone(),
         }
         if change.is_structural() {
             self.reindex();
+        }
+        // 共有スタイルの値を、使っている要素に書き写す（位置と大きさの変更はスタイルに関わらない）
+        match change {
+            Change::Geometry { .. } | Change::Remove { .. } => {}
+            Change::Props { id, .. } => {
+                let styles = std::mem::take(&mut self.doc.styles);
+                style::apply(self.node_mut(id).expect("記録した要素はある"), &styles);
+                self.doc.styles = styles;
+            }
+            Change::Insert { .. } | Change::Styles { .. } => style::sync(&mut self.doc),
         }
     }
 
     /// 直前の操作を取り消す。取り消したら true。
     pub fn undo(&mut self) -> bool {
         self.commit();
-        let Some(t) = self.undo.pop() else { return false };
+        let Some(t) = self.undo.pop() else {
+            return false;
+        };
         for c in t.changes.iter().rev() {
             self.apply(&c.inverse());
         }
@@ -440,7 +547,9 @@ impl Editor {
     /// 取り消した操作をやり直す。やり直したら true。
     pub fn redo(&mut self) -> bool {
         self.commit();
-        let Some(t) = self.redo.pop() else { return false };
+        let Some(t) = self.redo.pop() else {
+            return false;
+        };
         for c in &t.changes {
             self.apply(c);
         }
@@ -471,7 +580,8 @@ mod tests {
                                 "children": [
                                   { "id": "a", "x": 10, "y": 20, "width": {"fixed": 40}, "height": {"fixed": 20}, "type": "rect" },
                                   { "id": "group", "width": {"fixed": 100}, "height": {"fixed": 50}, "type": "frame",
-                                    "children": [ { "id": "b", "x": 1, "y": 2, "width": {"fixed": 4}, "height": {"fixed": 4}, "type": "rect" } ] } ] } }"##,
+                                    "children": [ { "id": "b", "x": 1, "y": 2, "width": {"fixed": 4}, "height": {"fixed": 4}, "type": "rect",
+                                                    "expose": [ { "target": "visible", "name": "b-shown" } ] } ] } ] } }"##,
             )
             .unwrap(),
         )
@@ -599,9 +709,19 @@ mod tests {
         assert_eq!(id, "group-1");
         let copy = e.node(&id).unwrap();
         assert_eq!(copy.children()[0].id, "b-1");
+        assert_eq!(copy.children()[0].exposed(crate::ExposeTarget::Visible), Some("b-shown-2"));
         assert_eq!((copy.x, copy.y), (16.0, 16.0));
         assert_eq!(e.parent_of(&id), Some(("page".into(), 2)));
         assert!(crate::validate(e.document()).is_empty());
+    }
+
+    #[test]
+    fn rejects_clashing_expose_name() {
+        let mut e = editor();
+        let mut a = crate::editor::without_children(e.node("a").unwrap());
+        a.expose = vec![crate::Expose { target: crate::ExposeTarget::Visible, name: "b_shown".into() }];
+        assert!(matches!(e.update("a", a), Err(EditError::Invalid(_))));
+        assert!(e.node("a").unwrap().expose.is_empty());
     }
 
     #[test]
@@ -614,5 +734,85 @@ mod tests {
         assert_eq!(pos(&e, "a"), (10.0, 20.0));
         assert!(e.node("b").is_some());
         assert!(!e.can_undo());
+    }
+
+    fn styled() -> Editor {
+        Editor::new(
+            from_json(
+                r##"{ "version": 1, "name": "Demo",
+                      "styles": { "colors": [ { "id": "c1", "name": "primary", "values": { "default": "#2563eb" } } ] },
+                      "root": { "id": "page", "width": {"fixed": 200}, "height": {"fixed": 100}, "type": "frame",
+                                "children": [
+                                  { "id": "a", "width": {"fixed": 40}, "height": {"fixed": 20}, "type": "rect",
+                                    "fill": "#000", "style_refs": { "fill": "c1" } },
+                                  { "id": "b", "width": {"fixed": 40}, "height": {"fixed": 20}, "type": "rect",
+                                    "fill": "#000", "style_refs": { "fill": "c1" } } ] } }"##,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn fill(e: &Editor, id: &str) -> String {
+        match &e.node(id).unwrap().kind {
+            NodeKind::Rect(r) => serde_json::to_string(&r.shape.fill).unwrap(),
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn style_change_reaches_every_user_and_undoes() {
+        let mut e = styled();
+        assert_eq!(fill(&e, "a"), r##""#2563eb""##, "読み込み時にスタイルの値へそろえる");
+        let mut styles = e.document().styles.clone();
+        styles.colors[0].values.insert("default".into(), crate::Color::rgb(255, 0, 0).into());
+        e.set_styles(styles).unwrap();
+        assert_eq!((fill(&e, "a"), fill(&e, "b")), (r##""#ff0000""##.into(), r##""#ff0000""##.into()));
+        assert!(e.undo());
+        assert_eq!(fill(&e, "b"), r##""#2563eb""##);
+    }
+
+    #[test]
+    fn editing_a_styled_value_detaches_it() {
+        let mut e = styled();
+        let mut a = e.node("a").unwrap().clone();
+        if let NodeKind::Rect(r) = &mut a.kind {
+            r.shape.fill = Some(crate::Color::rgb(0, 255, 0).into());
+        }
+        e.update("a", a).unwrap();
+        assert!(e.node("a").unwrap().style_refs.is_empty());
+        assert_eq!(fill(&e, "a"), r##""#00ff00""##);
+        // 付け直すとスタイルの値になる
+        let mut a = e.node("a").unwrap().clone();
+        a.style_refs.insert("fill".into(), "c1".into());
+        e.update("a", a).unwrap();
+        assert_eq!(fill(&e, "a"), r##""#2563eb""##);
+    }
+
+    #[test]
+    fn removing_a_style_keeps_values() {
+        let mut e = styled();
+        e.set_styles(Styles::default()).unwrap();
+        assert!(e.node("a").unwrap().style_refs.is_empty());
+        assert_eq!(fill(&e, "a"), r##""#2563eb""##, "今の値のまま残る");
+        assert!(e.undo(), "1回で戻る");
+        assert_eq!(e.node("b").unwrap().style_refs.len(), 1);
+        assert_eq!(e.document().styles.colors.len(), 1);
+    }
+
+    #[test]
+    fn rejects_bad_style() {
+        let mut e = styled();
+        let mut styles = e.document().styles.clone();
+        styles.colors[0].name = "1bad".into();
+        assert!(matches!(e.set_styles(styles), Err(EditError::Invalid(_))));
+        // グラデーションには変えられない（使っている場所が塗りなので、ここでは通る）
+        let mut styles = e.document().styles.clone();
+        styles.colors.push(crate::Style {
+            id: "c2".into(),
+            name: "Primary".into(),
+            values: [("default".to_string(), crate::Color::rgb(0, 0, 0).into())].into(),
+        });
+        assert!(e.set_styles(styles).is_ok(), "大文字小文字は区別する");
+        assert_eq!(e.document().styles.colors.len(), 2);
     }
 }

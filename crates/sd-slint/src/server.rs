@@ -52,8 +52,7 @@ fn handle(mut stream: TcpStream, root: &Path, results: &Sender<String>) -> std::
             .lines()
             .find_map(|l| {
                 let (k, v) = l.split_once(':')?;
-                k.eq_ignore_ascii_case("content-length")
-                    .then(|| v.trim().parse().ok())?
+                k.eq_ignore_ascii_case("content-length").then(|| v.trim().parse().ok())?
             })
             .unwrap_or(0);
         let mut body = data[header_end..].to_vec();
@@ -83,21 +82,11 @@ fn handle(mut stream: TcpStream, root: &Path, results: &Sender<String>) -> std::
             };
             respond(&mut stream, "200 OK", content_type, &body)
         }
-        _ => respond(
-            &mut stream,
-            "404 Not Found",
-            "text/plain; charset=utf-8",
-            b"not found",
-        ),
+        _ => respond(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"not found"),
     }
 }
 
-fn respond(
-    stream: &mut TcpStream,
-    status: &str,
-    content_type: &str,
-    body: &[u8],
-) -> std::io::Result<()> {
+fn respond(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) -> std::io::Result<()> {
     write!(
         stream,
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",

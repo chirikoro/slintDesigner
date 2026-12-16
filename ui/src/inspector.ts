@@ -2,12 +2,20 @@
 // 色のように操作中も見た目を更新したい値は、操作の間を1つの Undo 単位にまとめる。
 
 import type { Canvas } from "./canvas";
+import { colorInput, gradientRows, h, numberInput, splitColor, type El } from "./controls";
 import { widgets } from "./render/canvas.js";
+import { exposeTargets, isExposeName } from "./wasm/sd_wasm.js";
 import { propsOf, type Store } from "./store";
+import { newStyleId } from "./styles";
 import {
   isFixed,
   layoutOf,
+  children,
   type Color,
+  type ColorStyle,
+  type Expose,
+  type ExposeOption,
+  type ExposeTarget,
   type FrameNode,
   type Layout,
   type Node,
@@ -15,6 +23,8 @@ import {
   type PartStyle,
   type Shape,
   type Sizing,
+  type Styles,
+  type TextStyleValue,
   type WidgetNode,
 } from "./types";
 
@@ -53,23 +63,30 @@ const WIDGET_STATES: Record<WidgetNode["widget"], string[]> = {
   text_input: ["focused", "disabled"],
 };
 
-type El = HTMLElement;
+const TARGET_SUFFIX: Record<ExposeTarget, string> = {
+  text: "text",
+  image: "image",
+  visible: "visible",
+  enabled: "enabled",
+  clicked: "clicked",
+  value: "value",
+};
+const EXPOSE_LABEL: Record<ExposeTarget, string> = {
+  text: "文字",
+  image: "画像",
+  visible: "表示/非表示",
+  enabled: "操作できるか",
+  clicked: "押されたら知らせる",
+  value: "現在の値",
+};
+const KIND_HINT: Record<ExposeOption["kind"], string> = {
+  in: "アプリから変える",
+  "in-out": "アプリとやりとり",
+  callback: "アプリに知らせる",
+};
 
-function h<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Partial<HTMLElementTagNameMap[K]> & { class?: string } = {},
-  ...kids: (Node_ | string)[]
-): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  const { class: cls, ...rest } = props;
-  if (cls) el.className = cls;
-  Object.assign(el, rest);
-  el.append(...kids);
-  return el;
-}
-type Node_ = globalThis.Node;
-
-const round = (v: number) => Math.round(v * 100) / 100;
+/** 共有スタイルを使える値の種類（中核の style.rs の Field と同じ名前）。 */
+type StyleField = "fill" | "color" | "border" | "shadow" | "text";
 
 export class Inspector {
   private shownId: string | null | undefined = undefined;
@@ -78,7 +95,13 @@ export class Inspector {
     private store: Store,
     private canvas: Canvas,
     private root: El,
-    private platform: { pickImage(): Promise<string | null> },
+    private platform: {
+      pickImage(): Promise<string | null>;
+      notify(message: string): void;
+      info(message: string): void;
+      /** 共有スタイルの一覧で、そのスタイルの名前の欄を選ぶ。 */
+      focusStyle(id: string): void;
+    },
   ) {
     store.subscribe((what) => {
       const id = store.primary?.id ?? null;
@@ -109,6 +132,7 @@ export class Inspector {
     if (n.type === "text") parts.push(this.text(n));
     if (n.type === "image") parts.push(this.image(n));
     if (n.type === "widget") parts.push(this.widgetValues(n), this.widgetLook(n));
+    parts.push(this.store.parent(n.id) ? this.expose(n) : this.exposeList());
     this.root.replaceChildren(...parts);
   }
 
@@ -136,6 +160,8 @@ export class Inspector {
 
   private commit() {
     this.store.editor.commit();
+    // 操作中は作り直さなかった欄（共有スタイルから外れた表示など）を、確定した値で作り直す
+    this.render();
   }
 
   // --- 部品 ---
@@ -149,17 +175,7 @@ export class Inspector {
   }
 
   private number(value: number, onCommit: (v: number) => void, opts: { min?: number; step?: number; suffix?: string } = {}) {
-    const input = h("input", { type: "number", value: String(round(value)), step: String(opts.step ?? 1) });
-    if (opts.min !== undefined) input.min = String(opts.min);
-    input.addEventListener("change", () => {
-      const v = Number(input.value);
-      if (input.value !== "" && Number.isFinite(v)) onCommit(v);
-    });
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") input.blur();
-    });
-    if (!opts.suffix) return input;
-    return h("span", { class: "with-suffix" }, input, h("span", {}, opts.suffix));
+    return numberInput(value, onCommit, opts);
   }
 
   private select<T extends string>(value: T, options: [T, string][], onChange: (v: T) => void) {
@@ -176,23 +192,166 @@ export class Inspector {
 
   /** 色（#rrggbbaa）。色の選択中は見た目だけを更新し、閉じたときに確定する。 */
   private color(value: Color, onLive: (c: Color) => void, onCommit: () => void) {
-    const { rgb, alpha } = splitColor(value);
-    const picker = h("input", { type: "color", value: rgb });
-    const opacity = h("input", { type: "number", min: "0", max: "100", step: "1", value: String(alpha) });
-    const current = () => joinColor(picker.value, Number(opacity.value));
-    picker.addEventListener("input", () => onLive(current()));
-    picker.addEventListener("change", () => {
-      onLive(current());
-      onCommit();
+    return colorInput(value, onLive, onCommit);
+  }
+
+  /** 共有スタイルを使っていれば選ぶ欄だけ、使っていなければ値の欄と選ぶ欄。 */
+  private styled<T extends Node>(
+    n: T,
+    slot: string,
+    field: StyleField,
+    current: () => Paint | TextStyleValue | undefined,
+    controls: El[],
+    prepare?: (copy: T) => void,
+  ): El[] {
+    const picker = this.stylePicker(n, slot, field, current, prepare);
+    return n.style_refs?.[slot] ? [picker] : [...controls, picker];
+  }
+
+  /**
+   * 共有スタイルを選ぶ欄。`slot` は値の場所（例: `fill`、`parts.body.fill`）。
+   * スタイルを選ぶと、中核がその値を要素に書き写す。値を直接変えると、中核がスタイルから外す。
+   * `prepare` は、参照を付ける前に要素へ値を用意する（部品の状態の差分に、枠線などを書いておくため）。
+   * `current` は今の値（「今の値でスタイルを作る」に使う）。
+   */
+  private stylePicker<T extends Node>(
+    n: T,
+    slot: string,
+    field: StyleField,
+    current: () => Paint | TextStyleValue | undefined,
+    prepare?: (copy: T) => void,
+  ) {
+    const styles: Styles = this.store.doc.styles ?? {};
+    const isText = field === "text";
+    const list: { id: string; name: string }[] = isText
+      ? styles.texts ?? []
+      : (styles.colors ?? []).filter((s) => field === "fill" || typeof s.values.default === "string");
+    const linked = n.style_refs?.[slot];
+    const sel = h(
+      "select",
+      { class: linked ? "style-pick linked" : "style-pick", title: "共有スタイル" },
+      h("option", { value: "" }, linked ? "スタイルを外す" : "◇"),
+      ...list.map((s) => h("option", { value: s.id, selected: s.id === linked }, `◆ ${s.name}`)),
+      h("option", { value: "__new" }, "＋ 今の値でスタイルを作る"),
+    );
+    if (!linked) {
+      sel.value = "";
+      sel.title = "共有スタイルを使う";
+    } else {
+      sel.title = "共有スタイルを使っています。値を直接変えるときは、スタイルを外します。";
+    }
+    sel.addEventListener("change", () => {
+      const v = sel.value;
+      const link = (copy: T, id: string) => {
+        prepare?.(copy);
+        (copy.style_refs ??= {})[slot] = id;
+      };
+      if (v === "__new") {
+        const value = current();
+        if (value === undefined) return this.render();
+        const id = newStyleId(styles, isText ? "text" : "color");
+        const next: Styles = structuredClone(styles);
+        if (isText) (next.texts ??= []).push({ id, name: id, values: { default: value as TextStyleValue } });
+        else (next.colors ??= []).push({ id, name: id, values: { default: value as Paint } } satisfies ColorStyle);
+        const copy = propsOf(this.store.node(n.id) as T);
+        link(copy, id);
+        const ok = this.store.edit((ed) => {
+          ed.setStyles(JSON.stringify(next));
+          ed.update(n.id, JSON.stringify(copy));
+        });
+        if (ok) {
+          this.platform.info(`共有スタイル「${id}」を作りました。左下の一覧で名前を付けられます。`);
+          this.platform.focusStyle(id);
+        }
+        return;
+      }
+      this.apply(n, (c) => {
+        if (v) link(c, v);
+        else if (c.style_refs) {
+          delete c.style_refs[slot];
+          if (!Object.keys(c.style_refs).length) delete c.style_refs;
+        }
+      });
     });
-    opacity.addEventListener("change", () => {
-      onLive(current());
-      onCommit();
-    });
-    return h("span", { class: "color" }, picker, h("span", { class: "with-suffix" }, opacity, h("span", {}, "%")));
+    return sel;
   }
 
   // --- 各セクション ---
+
+  /** アプリとの接点: 公開する対象を選び、公開名を付ける。 */
+  private expose(n: Node) {
+    const options: ExposeOption[] = JSON.parse(exposeTargets(JSON.stringify(propsOf(n))));
+    const current = n.expose ?? [];
+    const rows: El[] = [h("p", { class: "hint" }, "選んだ値は、アプリ側のコードから読み書きできるようになります。")];
+    for (const opt of options) {
+      const e = current.find((x) => x.target === opt.target);
+      const set = (next: Expose | null) =>
+        this.apply(n, (c) => {
+          const list = (c.expose ?? []).filter((x) => x.target !== opt.target);
+          if (next) list.push(next);
+          // 公開できる対象の並び順にそろえる（書き出しの並びも安定する）
+          const order = options.map((o) => o.target);
+          list.sort((a, b) => order.indexOf(a.target) - order.indexOf(b.target));
+          c.expose = list.length ? list : undefined;
+        });
+      const toggle = this.check(opt.label, !!e, (on) => {
+        if (on) set({ target: opt.target, name: this.freeName(`${n.id}-${TARGET_SUFFIX[opt.target]}`) });
+        else {
+          set(null);
+          this.platform.notify(`「${e!.name}」の公開をやめました。アプリ側のコードで使っていたら直してください。`);
+        }
+      });
+      const row = h("div", { class: "expose" }, toggle, h("span", { class: "muted" }, KIND_HINT[opt.kind]));
+      if (e) {
+        const name = h("input", { type: "text", value: e.name, spellcheck: false, title: "公開名（アプリ側のコードで使う名前）" });
+        name.addEventListener("input", () => name.classList.toggle("invalid", !isExposeName(name.value)));
+        name.addEventListener("change", () => {
+          const next = name.value.trim();
+          if (next === e.name) return;
+          set({ target: opt.target, name: next });
+          if (this.store.node(n.id)?.expose?.some((x) => x.name === next)) {
+            this.platform.notify(`公開名を「${e.name}」から「${next}」に変えました。アプリ側のコードも合わせて直してください。`);
+          } else {
+            name.value = e.name; // 使えない名前だった（理由は中核の検証が知らせる）
+            name.classList.remove("invalid");
+          }
+        });
+        row.append(name);
+      }
+      rows.push(row);
+    }
+    return this.section("アプリとの接点", ...rows);
+  }
+
+  /** ページ全体を選んでいるとき: 公開している接点の一覧。 */
+  private exposeList() {
+    const items: El[] = [];
+    const walk = (n: Node) => {
+      for (const e of n.expose ?? []) {
+        const label = EXPOSE_LABEL[e.target];
+        const b = h("button", { class: "link", title: "この要素を選ぶ" }, n.name || n.id);
+        b.addEventListener("click", () => this.store.select([n.id]));
+        items.push(h("div", { class: "expose-item" }, h("code", {}, e.name), h("span", { class: "muted" }, label), b));
+      }
+      children(n).forEach(walk);
+    };
+    walk(this.store.doc.root);
+    if (!items.length) items.push(h("p", { class: "hint" }, "まだありません。要素を選び、「アプリとの接点」で公開する値を選びます。"));
+    return this.section("アプリとの接点", ...items);
+  }
+
+  /** 文書の中でまだ使われていない公開名。 */
+  private freeName(base: string) {
+    const used = new Set<string>();
+    const walk = (n: Node) => {
+      (n.expose ?? []).forEach((e) => used.add(e.name.replaceAll("_", "-")));
+      children(n).forEach(walk);
+    };
+    walk(this.store.doc.root);
+    let name = base;
+    for (let k = 2; used.has(name.replaceAll("_", "-")) || !isExposeName(name); k++) name = `${base}-${k}`;
+    return name;
+  }
 
   private general(n: Node) {
     const name = h("input", { type: "text", value: n.name ?? "", placeholder: n.id });
@@ -345,9 +504,12 @@ export class Inspector {
                   : { linear_gradient: { angle: 180, stops: [{ color: base, position: 0 }, { color: base.toLowerCase().startsWith("#fff") ? "#93c5fd" : "#ffffff", position: 1 }] } };
           }),
         ),
+        ...(fill === undefined ? [] : [this.stylePicker(n, "fill", "fill", () => n.fill)]),
       ),
     ];
-    if (typeof fill === "string") {
+    if (n.style_refs?.fill) {
+      // 共有スタイルの値を使っている（変えるときはスタイルを外すか、スタイルの一覧で変える）
+    } else if (typeof fill === "string") {
       rows.push(this.row("色", this.color(fill, (col) => this.live(n, (c) => (c.fill = col)), () => this.commit())));
     } else if (fill) {
       rows.push(...this.gradient(n, fill));
@@ -361,7 +523,12 @@ export class Inspector {
       const b = n.border;
       rows.push(
         this.row("枠線の太さ", this.number(b.width, (v) => this.apply(n, (c) => (c.border = { ...b, width: v })), { min: 0 })),
-        this.row("枠線の色", this.color(b.color, (col) => this.live(n, (c) => (c.border = { ...b, color: col })), () => this.commit())),
+        this.row(
+          "枠線の色",
+          ...this.styled(n, "border", "border", () => b.color, [
+            this.color(b.color, (col) => this.live(n, (c) => (c.border = { ...b, color: col })), () => this.commit()),
+          ]),
+        ),
       );
     }
     rows.push(
@@ -376,7 +543,12 @@ export class Inspector {
           this.number(sh.y ?? 0, (v) => this.apply(n, (c) => (c.shadow = { ...sh, y: v })), { suffix: "Y" }),
         ),
         this.row("ぼかし", this.number(sh.blur ?? 0, (v) => this.apply(n, (c) => (c.shadow = { ...sh, blur: v })), { min: 0 })),
-        this.row("影の色", this.color(sh.color, (col) => this.live(n, (c) => (c.shadow = { ...sh, color: col })), () => this.commit())),
+        this.row(
+          "影の色",
+          ...this.styled(n, "shadow", "shadow", () => sh.color, [
+            this.color(sh.color, (col) => this.live(n, (c) => (c.shadow = { ...sh, color: col })), () => this.commit()),
+          ]),
+        ),
       );
     }
     return this.section("見た目", ...rows);
@@ -390,30 +562,12 @@ export class Inspector {
       next.stops.sort((a, b) => a.position - b.position);
       copy.fill = { linear_gradient: next };
     };
-    const rows: El[] = [
-      this.row("角度", this.number(g.angle, (v) => this.apply(n, (c) => setG(c, (x) => (x.angle = v))), { suffix: "°" })),
-    ];
-    g.stops.forEach((s, i) => {
-      const remove = h("button", { class: "icon", title: "この色を削除", disabled: g.stops.length <= 2 }, "×");
-      remove.addEventListener("click", () => this.apply(n, (c) => setG(c, (x) => x.stops.splice(i, 1))));
-      rows.push(
-        this.row(
-          `色 ${i + 1}`,
-          this.color(s.color, (col) => this.live(n, (c) => setG(c, (x) => (x.stops[i].color = col))), () => this.commit()),
-          this.number(Math.round(s.position * 100), (v) => this.apply(n, (c) => setG(c, (x) => (x.stops[i].position = Math.min(1, Math.max(0, v / 100))))), {
-            min: 0,
-            suffix: "%",
-          }),
-          remove,
-        ),
-      );
-    });
-    const add = h("button", {}, "色を追加");
-    add.addEventListener("click", () =>
-      this.apply(n, (c) => setG(c, (x) => x.stops.push({ color: x.stops[x.stops.length - 1].color, position: 1 }))),
+    return gradientRows(
+      g,
+      (f, live) => (live ? this.live(n, (c) => setG(c, f)) : this.apply(n, (c) => setG(c, f))),
+      (label, ...controls) => this.row(label, ...controls),
+      () => this.commit(),
     );
-    rows.push(this.row("", add));
-    return rows;
   }
 
   private text(n: Extract<Node, { type: "text" }>) {
@@ -425,13 +579,20 @@ export class Inspector {
       this.row("内容", area),
       this.row(
         "大きさ",
-        this.number(n.font_size, (v) => this.apply(n, (c) => (c.font_size = v)), { min: 1 }),
-        this.select(String(n.font_weight ?? 400), [
-          ["400", "標準"],
-          ["700", "太字"],
-        ], (v) => this.apply(n, (c) => (c.font_weight = Number(v)))),
+        ...this.styled(n, "text", "text", () => ({ font_size: n.font_size, font_weight: n.font_weight ?? 400 }), [
+          this.number(n.font_size, (v) => this.apply(n, (c) => (c.font_size = v)), { min: 1 }),
+          this.select(String(n.font_weight ?? 400), [
+            ["400", "標準"],
+            ["700", "太字"],
+          ], (v) => this.apply(n, (c) => (c.font_weight = Number(v)))),
+        ]),
       ),
-      this.row("色", this.color(n.color, (col) => this.live(n, (c) => (c.color = col)), () => this.commit())),
+      this.row(
+        "色",
+        ...this.styled(n, "color", "color", () => n.color, [
+          this.color(n.color, (col) => this.live(n, (c) => (c.color = col)), () => this.commit()),
+        ]),
+      ),
       this.row(
         "揃え",
         this.select(n.align ?? "left", [
@@ -562,6 +723,16 @@ export class Inspector {
   private partRows(n: WidgetNode, state: string, part: string): El[] {
     const st = this.effective(n, state, part);
     const set = (patch: Partial<PartStyle>) => this.setPart(n, state, part, patch);
+    // 共有スタイルを選ぶ欄。参照を付ける前に、今の見た目の値をこの部位（この状態）に書いておく
+    const pick = (field: StyleField, current: () => Paint | TextStyleValue | undefined, ...controls: El[]) => {
+      const slot = state === "normal" ? `parts.${part}.${field}` : `states.${state}.${part}.${field}`;
+      const keys: (keyof PartStyle)[] = field === "text" ? ["font_size", "font_weight"] : [field];
+      return this.styled(n, slot, field, current, controls, (c) => {
+        const target = state === "normal" ? (c.parts ??= {}) : ((c.states ??= {})[state] ??= {});
+        const p = (target[part] ??= {});
+        for (const k of keys) (p as Record<string, unknown>)[k] ??= st[k];
+      });
+    };
     const liveColor = (key: "color" | "fill") => (col: string) => this.setPart(n, state, part, { [key]: col }, true);
     const overridden = state !== "normal" && !!n.states?.[state]?.[part];
     const title = h("div", { class: "part-title" }, PART_LABEL[part]);
@@ -574,32 +745,36 @@ export class Inspector {
     const textLike = (n.widget === "button" && part === "label") || (n.widget === "text_input" && part === "text");
     if (textLike) {
       rows.push(
-        this.row("色", this.color(st.color ?? "#000000", liveColor("color"), () => this.commit())),
+        this.row("色", ...pick("color", () => st.color, this.color(st.color ?? "#000000", liveColor("color"), () => this.commit()))),
         this.row(
           "文字",
-          this.number(st.font_size ?? 14, (v) => set({ font_size: v }), { min: 1 }),
-          this.select(String(st.font_weight ?? 400), [
-            ["400", "標準"],
-            ["700", "太字"],
-          ], (v) => set({ font_weight: Number(v) })),
+          ...pick(
+            "text",
+            () => ({ font_size: st.font_size ?? 14, font_weight: st.font_weight ?? 400 }),
+            this.number(st.font_size ?? 14, (v) => set({ font_size: v }), { min: 1 }),
+            this.select(String(st.font_weight ?? 400), [
+              ["400", "標準"],
+              ["700", "太字"],
+            ], (v) => set({ font_weight: Number(v) })),
+          ),
         ),
       );
       return rows;
     }
     if (part === "placeholder") {
-      rows.push(this.row("色", this.color(st.color ?? "#9ca3af", liveColor("color"), () => this.commit())));
+      rows.push(this.row("色", ...pick("color", () => st.color, this.color(st.color ?? "#9ca3af", liveColor("color"), () => this.commit()))));
       return rows;
     }
     if (part === "check") {
       rows.push(
-        this.row("色", this.color(st.color ?? "#ffffff", liveColor("color"), () => this.commit())),
+        this.row("色", ...pick("color", () => st.color, this.color(st.color ?? "#ffffff", liveColor("color"), () => this.commit()))),
         this.row("線の太さ", this.number(st.stroke_width ?? 2, (v) => set({ stroke_width: v }), { min: 0, step: 0.5 })),
       );
       return rows;
     }
     // 四角形の部位
     const fill = typeof st.fill === "string" ? st.fill : "#00000000";
-    rows.push(this.row("塗り", this.color(fill, liveColor("fill"), () => this.commit())));
+    rows.push(this.row("塗り", ...pick("fill", () => st.fill, this.color(fill, liveColor("fill"), () => this.commit()))));
     rows.push(this.row("角丸", this.number(st.corner_radius ?? 0, (v) => set({ corner_radius: v }), { min: 0 })));
     if (part === "knob" || (n.widget === "slider" && part === "track")) {
       rows.push(this.row(part === "knob" ? "大きさ" : "太さ", this.number(st.size ?? 0, (v) => set({ size: v }), { min: 0 })));
@@ -611,7 +786,11 @@ export class Inspector {
         this.row(
           "枠線",
           this.number(b.width, (v) => set({ border: { ...b, width: v } }), { min: 0, step: 0.5 }),
-          this.color(b.color, (col) => this.setPart(n, state, part, { border: { ...b, color: col } }, true), () => this.commit()),
+          ...pick(
+            "border",
+            () => b.color,
+            this.color(b.color, (col) => this.setPart(n, state, part, { border: { ...b, color: col } }, true), () => this.commit()),
+          ),
         ),
       );
     }
@@ -627,22 +806,16 @@ export class Inspector {
           this.number(sh.y ?? 0, (v) => set({ shadow: { ...sh, y: v } }), { suffix: "Y" }),
           this.number(sh.blur ?? 0, (v) => set({ shadow: { ...sh, blur: v } }), { min: 0, suffix: "ぼかし" }),
         ),
-        this.row("影の色", this.color(sh.color, (col) => this.setPart(n, state, part, { shadow: { ...sh, color: col } }, true), () => this.commit())),
+        this.row(
+          "影の色",
+          ...pick(
+            "shadow",
+            () => sh.color,
+            this.color(sh.color, (col) => this.setPart(n, state, part, { shadow: { ...sh, color: col } }, true), () => this.commit()),
+          ),
+        ),
       );
     }
     return rows;
   }
-}
-
-/** `#rrggbb[aa]` を、色と不透明度（%）に分ける。 */
-export function splitColor(c: Color) {
-  let hex = c.slice(1);
-  if (hex.length === 3) hex = [...hex].map((d) => d + d).join("");
-  const alpha = hex.length === 8 ? Math.round((parseInt(hex.slice(6), 16) / 255) * 100) : 100;
-  return { rgb: `#${hex.slice(0, 6)}`, alpha };
-}
-
-export function joinColor(rgb: string, alphaPercent: number): Color {
-  const a = Math.round((Math.min(100, Math.max(0, alphaPercent)) / 100) * 255);
-  return a === 255 ? rgb : rgb + a.toString(16).padStart(2, "0");
 }

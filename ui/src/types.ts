@@ -37,9 +37,26 @@ export type Layout =
   | { mode: "free" }
   | { mode: "stack"; direction: Axis; spacing?: number; padding?: Padding; align?: MainAlign };
 
+export type ExposeTarget = "text" | "image" | "visible" | "enabled" | "clicked" | "value";
+/** アプリとの接点 1つ。`name` は書き出すコンポーネントのプロパティ名（コールバック名）。 */
+export interface Expose {
+  target: ExposeTarget;
+  name: string;
+}
+/** 要素で公開できる対象（WASM の `exposeTargets` が返す形） */
+export interface ExposeOption {
+  target: ExposeTarget;
+  label: string;
+  kind: "in" | "in-out" | "callback";
+  type: string;
+}
+
 interface Base {
   id: string;
   name?: string;
+  expose?: Expose[];
+  /** 共有スタイルを使う値: 値の場所（`fill`、`parts.body.fill`、`states.hover.body.fill` など）→ スタイルの ID */
+  style_refs?: Record<string, string>;
   x?: number;
   y?: number;
   width: Sizing;
@@ -104,10 +121,29 @@ export interface WidgetNode extends Base {
 }
 export type Node = FrameNode | RectNode | TextNode | ImageNode | WidgetNode;
 
+/** 共有スタイル。値は「テーマ名 → 値」で、今は `default` だけ。 */
+export interface Style<V> {
+  id: string;
+  /** 書き出すときの名前（`<文書名>Styles.<name>`） */
+  name: string;
+  values: { default: V };
+}
+export interface TextStyleValue {
+  font_size: number;
+  font_weight?: number;
+}
+export type ColorStyle = Style<Paint>;
+export type TextStyle = Style<TextStyleValue>;
+export interface Styles {
+  colors?: ColorStyle[];
+  texts?: TextStyle[];
+}
+
 export interface Doc {
   version: number;
   name: string;
   font_family?: string;
+  styles?: Styles;
   root: FrameNode;
 }
 

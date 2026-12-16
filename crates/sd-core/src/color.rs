@@ -17,9 +17,7 @@ impl Color {
 
     /// `#rgb`、`#rrggbb`、`#rrggbbaa` を読む。
     pub fn parse(s: &str) -> Result<Self, String> {
-        let hex = s
-            .strip_prefix('#')
-            .ok_or_else(|| format!("色は # で始めてください: {s:?}"))?;
+        let hex = s.strip_prefix('#').ok_or_else(|| format!("色は # で始めてください: {s:?}"))?;
         if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err(format!("色に16進数以外の文字があります: {s:?}"));
         }
@@ -67,10 +65,7 @@ mod tests {
     fn parses_all_forms() {
         assert_eq!(Color::parse("#fff").unwrap(), Color::rgb(255, 255, 255));
         assert_eq!(Color::parse("#3B82F6").unwrap(), Color::rgb(0x3b, 0x82, 0xf6));
-        assert_eq!(
-            Color::parse("#10b98180").unwrap(),
-            Color { r: 0x10, g: 0xb9, b: 0x81, a: 0x80 }
-        );
+        assert_eq!(Color::parse("#10b98180").unwrap(), Color { r: 0x10, g: 0xb9, b: 0x81, a: 0x80 });
     }
 
     #[test]

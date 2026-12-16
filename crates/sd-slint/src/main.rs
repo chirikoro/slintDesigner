@@ -39,11 +39,7 @@ fn main() -> ExitCode {
             for f in files {
                 ok &= check(Path::new(f)).is_ok();
             }
-            if ok {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
         }
         Some((cmd, [file])) if cmd == "show" => match show(Path::new(file)) {
             Ok(()) => ExitCode::SUCCESS,
@@ -63,10 +59,7 @@ fn main() -> ExitCode {
             }
         }
         Some((cmd, rest)) if cmd == "bench" && rest.len() <= 1 => {
-            let dir = rest
-                .first()
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("poc"));
+            let dir = rest.first().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("poc"));
             match bench::run(&dir, browser) {
                 Ok(true) => ExitCode::SUCCESS,
                 Ok(false) => ExitCode::FAILURE,
@@ -99,8 +92,8 @@ pub struct Generated {
 
 /// デザインを読み込み、`.slint` を生成して書き出す。
 pub fn generate(design: &Path, probe: bool) -> Result<Generated, String> {
-    let json = std::fs::read_to_string(design)
-        .map_err(|e| format!("{}: 読み込めません: {e}", design.display()))?;
+    let json =
+        std::fs::read_to_string(design).map_err(|e| format!("{}: 読み込めません: {e}", design.display()))?;
     let doc = sd_core::from_json(&json).map_err(|e| format!("{}: {e}", design.display()))?;
 
     let design_dir = design.parent().unwrap_or(Path::new("."));
@@ -135,21 +128,10 @@ pub fn generate(design: &Path, probe: bool) -> Result<Generated, String> {
     })?;
 
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
-    let stem = design
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
+    let stem = design.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let out = out_dir.join(format!("{stem}.slint"));
     std::fs::write(&out, &source).map_err(|e| e.to_string())?;
-    Ok(Generated {
-        doc,
-        out,
-        out_dir,
-        source,
-        json,
-        stem,
-    })
+    Ok(Generated { doc, out, out_dir, source, json, stem })
 }
 
 /// エディションはエンジニア側のビルド設定で決まり、`.slint` には書けない。
@@ -198,38 +180,64 @@ fn check(design: &Path) -> Result<(), ()> {
     // エンジニアが使う形: 書き出したファイル（Window を含まない）を、アプリの Window から import する。
     // 確認用のウィンドウを除き、中身のコンポーネントを export に戻せば、書き出す内容と同じになる。
     let inner = format!("component {} inherits Rectangle", g.doc.name);
-    let export_source = g
-        .source
-        .split("\n// 確認用:")
-        .next()
-        .unwrap_or_default()
-        .replacen(&inner, &format!("export {inner}"), 1);
+    let export_source = g.source.split("\n// 確認用:").next().unwrap_or_default().replacen(
+        &inner,
+        &format!("export {inner}"),
+        1,
+    );
     let export_path = g.out_dir.join(format!("{}.export.slint", g.stem));
     let app_path = g.out_dir.join(format!("{}.app.slint", g.stem));
+    // アプリ側から、公開したすべての接点を使う（エンジニアが書くコードと同じ形）
+    let (mut decls, mut uses) = (String::new(), String::new());
+    for a in sd_core::api(&g.doc) {
+        let n = &a.name;
+        match a.kind {
+            sd_core::ApiKind::Callback => {
+                decls += &format!("    callback {n}();\n");
+                uses += &format!("        {n} => {{ root.{n}(); }}\n");
+            }
+            sd_core::ApiKind::In => {
+                decls += &format!("    in property <{}> {n};\n", a.ty);
+                uses += &format!("        {n}: root.{n};\n");
+            }
+            sd_core::ApiKind::InOut => {
+                decls += &format!("    in-out property <{}> {n};\n", a.ty);
+                uses += &format!("        {n} <=> root.{n};\n");
+            }
+        }
+    }
+    // 共有スタイルも、アプリ側から読めること
+    let mut imports = g.doc.name.clone();
+    if !g.doc.styles.is_empty() {
+        let global = sd_core::slint::styles_global(&g.doc.name);
+        for (i, s) in g.doc.styles.colors.iter().enumerate() {
+            decls += &format!("    out property <brush> style-color-{i}: {global}.{};\n", s.name);
+        }
+        for (i, s) in g.doc.styles.texts.iter().enumerate() {
+            decls += &format!("    out property <length> style-text-{i}: {global}.{}.font-size;\n", s.name);
+        }
+        imports += &format!(", {global}");
+    }
     let app_source = format!(
-        "import {{ {name} }} from \"{file}\";\nexport component App inherits Window {{\n    {name} {{ }}\n}}\n",
+        "import {{ {imports} }} from \"{file}\";\nexport component App inherits Window {{\n{decls}    {name} {{\n{uses}    }}\n}}\n",
         name = g.doc.name,
         file = export_path.file_name().unwrap().to_string_lossy()
     );
-    if let Err(e) = std::fs::write(&export_path, &export_source) {
-        eprintln!("NG  {}: {e}", export_path.display());
-        return Err(());
+    for (path, source) in [(&export_path, &export_source), (&app_path, &app_source)] {
+        if let Err(e) = std::fs::write(path, source) {
+            eprintln!("NG  {}: {e}", path.display());
+            return Err(());
+        }
     }
     let mut ok = true;
-    let forms = [
-        ("単体表示", &g.out, &g.source),
-        ("アプリに組み込み", &app_path, &app_source),
-    ];
+    let forms = [("単体表示", &g.out, &g.source), ("アプリに組み込み", &app_path, &app_source)];
     for (form, path, source) in forms {
         for edition in EDITIONS {
             let result = compile(path, source.clone(), edition);
             let mut errors = 0;
             let mut warnings = 0;
             let mut lines = Vec::new();
-            for d in result
-                .diagnostics()
-                .filter(|d| !is_edition_notice(d.message()))
-            {
+            for d in result.diagnostics().filter(|d| !is_edition_notice(d.message())) {
                 let label = match d.level() {
                     DiagnosticLevel::Error => {
                         errors += 1;
@@ -263,11 +271,7 @@ fn show(design: &Path) -> Result<(), String> {
     let g = generate(design, false)?;
     let result = compile(&g.out, g.source, Some((1, 19)));
     if result.has_errors() {
-        return Err(format!(
-            "{}: コンパイルできません\n{}",
-            g.out.display(),
-            error_text(&result)
-        ));
+        return Err(format!("{}: コンパイルできません\n{}", g.out.display(), error_text(&result)));
     }
     let def = result
         .component(&format!("{}PreviewWindow", g.doc.name))

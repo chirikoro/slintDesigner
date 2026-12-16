@@ -7,9 +7,10 @@ import boldUrl from "../../fonts/NotoSansJP-Bold.ttf?url";
 import { Canvas } from "./canvas";
 import { Inspector } from "./inspector";
 import { Layers } from "./layers";
+import { StylesPanel } from "./styles";
 import { platform } from "./platform";
 import { Store } from "./store";
-import type { Node, WidgetKind } from "./types";
+import { children, type Node, type WidgetKind } from "./types";
 
 const FAMILY = "Noto Sans JP";
 
@@ -22,13 +23,13 @@ const NEW_DOCUMENT = {
 
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel)!;
 
-function toast(message: string, kind: "error" | "info" = "error") {
+function toast(message: string, kind: "error" | "info" | "warn" = "error") {
   const t = $("#toast");
   t.textContent = message;
   t.className = kind;
   t.hidden = false;
   clearTimeout((toast as { timer?: number }).timer);
-  (toast as { timer?: number }).timer = window.setTimeout(() => (t.hidden = true), kind === "error" ? 6000 : 2500);
+  (toast as { timer?: number }).timer = window.setTimeout(() => (t.hidden = true), kind === "info" ? 2500 : 6000);
 }
 
 async function loadFonts() {
@@ -56,7 +57,13 @@ async function start() {
 
   const canvas = new Canvas(store, layouter, $("#stage"), $("#page-host"), $("#overlay"));
   new Layers(store, $("#layers"));
-  const inspector = new Inspector(store, canvas, $("#inspector"), { pickImage: () => pickImage() });
+  const stylesPanel = new StylesPanel(store, $("#styles"), { info: (m) => toast(m, "info"), warn: (m) => toast(m, "warn") });
+  const inspector = new Inspector(store, canvas, $("#inspector"), {
+    pickImage: () => pickImage(),
+    notify: (m) => toast(m, "warn"),
+    info: (m) => toast(m, "info"),
+    focusStyle: (id) => stylesPanel.focus(id),
+  });
   store.subscribe((what) => {
     if (what === "doc") canvas.render();
     else canvas.drawOverlay();
@@ -120,7 +127,16 @@ async function start() {
     redo: () => store.redo(),
     remove: () => {
       const ids = store.selection.filter((id) => store.parent(id));
-      if (ids.length) store.edit((ed) => ids.forEach((id) => ed.remove(id)));
+      // 公開している接点も一緒に消えるので知らせる（元に戻せる）
+      const names: string[] = [];
+      const walk = (n: Node) => {
+        (n.expose ?? []).forEach((e) => names.push(`「${e.name}」`));
+        children(n).forEach(walk);
+      };
+      ids.forEach((id) => walk(store.node(id)!));
+      if (ids.length && store.edit((ed) => ids.forEach((id) => ed.remove(id))) && names.length) {
+        toast(`公開していた ${names.join("")} も消えました。アプリ側のコードで使っていたら直してください（元に戻すで戻せます）。`, "warn");
+      }
     },
     duplicate: () => {
       const ids = store.selection.filter((id) => store.parent(id));

@@ -2,12 +2,20 @@
   "version": 1,
   "name": "Styles",
   "font_family": "Noto Sans JP",
+  "styles": {
+    "colors": [
+      { "id": "brand", "name": "brand", "values": { "default": "#2563eb" } },
+      { "id": "ink", "name": "ink", "values": { "default": "#111827" } },
+      { "id": "brand-gradient", "name": "brand-gradient", "values": { "default": { "linear_gradient": { "angle": 90, "stops": [
+        { "color": "#3b82f6", "position": 0 }, { "color": "#ec4899", "position": 1 } ] } } } }
+    ]
+  },
   "root": {
     "id": "page", "width": {"fixed": 480}, "height": {"fixed": 400},
     "type": "frame", "fill": "#f4f5f7",
     "children": [
       { "id": "grad_h", "x": 16, "y": 16, "width": {"fixed": 120}, "height": {"fixed": 60},
-        "type": "rect", "corner_radius": 8,
+        "type": "rect", "corner_radius": 8, "style_refs": { "fill": "brand-gradient" },
         "fill": { "linear_gradient": { "angle": 90, "stops": [
           { "color": "#3b82f6", "position": 0 }, { "color": "#ec4899", "position": 1 } ] } } },
       { "id": "grad_d", "x": 152, "y": 16, "width": {"fixed": 120}, "height": {"fixed": 60},
@@ -21,17 +29,17 @@
           { "color": "#000000", "position": 0 }, { "color": "#ffffff", "position": 1 } ] } } },
       { "id": "bordered", "x": 364, "y": 16, "width": {"fixed": 100}, "height": {"fixed": 60},
         "type": "rect", "fill": "#ffffff", "corner_radius": 12,
-        "border": { "width": 2, "color": "#2563eb" } },
+        "border": { "width": 2, "color": "#2563eb" }, "style_refs": { "border": "brand" } },
 
       { "id": "card", "x": 24, "y": 100, "width": {"fixed": 140}, "height": {"fixed": 80},
         "type": "rect", "fill": "#ffffff", "corner_radius": 12,
         "shadow": { "x": 0, "y": 4, "blur": 12, "color": "#00000059" } },
       { "id": "hard_shadow", "x": 188, "y": 100, "width": {"fixed": 100}, "height": {"fixed": 80},
         "type": "rect", "fill": "#fde68a",
-        "shadow": { "x": 6, "y": 6, "blur": 0, "color": "#111827" } },
+        "shadow": { "x": 6, "y": 6, "blur": 0, "color": "#111827" }, "style_refs": { "shadow": "ink" } },
 
       { "id": "faded", "x": 316, "y": 100, "width": {"fixed": 148}, "height": {"fixed": 80},
-        "type": "frame", "fill": "#2563eb", "opacity": 0.5, "corner_radius": 8,
+        "type": "frame", "fill": "#2563eb", "opacity": 0.5, "corner_radius": 8, "style_refs": { "fill": "brand" },
         "border": { "width": 4, "color": "#111827" },
         "children": [
           { "id": "faded_dot", "x": 0, "y": 0, "width": {"fixed": 40}, "height": {"fixed": 40},

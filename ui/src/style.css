@@ -34,8 +34,11 @@ button.icon { width: 24px; padding: 0; }
 #toolbar .group { display: flex; gap: 4px; }
 #toolbar .title { flex: 1; text-align: center; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-#layers, #inspector { background: var(--panel); overflow: auto; }
-#layers { grid-area: layers; border-right: 1px solid var(--line); }
+#side, #inspector { background: var(--panel); }
+#side { grid-area: layers; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+#layers { flex: 1 1 auto; min-height: 80px; overflow: auto; }
+#styles { flex: 0 1 auto; max-height: 50%; overflow: auto; border-top: 1px solid var(--line); }
+#inspector { overflow: auto; }
 #inspector { grid-area: inspector; border-left: 1px solid var(--line); }
 .panel-head { display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 12px; font-weight: 600; border-bottom: 1px solid var(--line); }
 .panel-head button:first-of-type { margin-left: auto; }
@@ -89,3 +92,34 @@ select.menu { height: 26px; }
 .part-title { display: flex; justify-content: space-between; align-items: center; margin: 10px 0 2px; font-weight: 600; }
 button.link { height: auto; padding: 0; border: 0; background: none; color: var(--accent); font-size: 11px; }
 .hint { margin: 4px 0 6px; color: var(--muted); font-size: 11px; }
+.expose { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; margin: 4px 0; }
+.expose > .muted { font-size: 11px; }
+.expose > input[type="text"] { grid-column: 1 / -1; margin-left: 20px; font-family: ui-monospace, monospace; }
+input.invalid { border-color: #dc2626; background: #fef2f2; }
+.expose-item { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; min-height: 24px; }
+.expose-item code { overflow: hidden; text-overflow: ellipsis; }
+.layer-expose { margin-left: auto; color: var(--accent); font-size: 11px; flex: none; }
+#toast.warn { background: #92400e; }
+
+/* 共有スタイル */
+#styles .panel-head { position: sticky; top: 0; z-index: 1; background: var(--panel); gap: 2px; padding-right: 6px; white-space: nowrap; }
+#styles .panel-head button { height: 22px; padding: 0 4px; font-weight: normal; white-space: nowrap; }
+.styles-body { padding: 4px 8px 8px; }
+.styles-body .hint { margin: 4px; }
+.styles-group { margin: 8px 4px 2px; color: var(--muted); font-size: 11px; }
+.style-item { display: flex; gap: 4px; align-items: center; min-height: 30px; }
+.style-item input[type="text"] { flex: 1; min-width: 0; }
+.style-item .color .with-suffix { display: none; }
+.style-item button.link { min-width: 18px; color: var(--muted); }
+/* 文字スタイルは、名前の行の下に値を並べる */
+.style-item.text { flex-wrap: wrap; padding-top: 2px; }
+.style-item.text .text-style-values { order: 5; display: flex; gap: 4px; width: 100%; padding: 0 0 4px 8px; }
+.style-item.text .text-style-values input { width: 52px; }
+.swatch { width: 32px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; flex: none; }
+.swatch.active { outline: 2px solid var(--accent); }
+.style-detail { margin: 2px 0 6px 12px; padding-left: 8px; border-left: 2px solid var(--line); }
+.style-detail .row { grid-template-columns: 40px 1fr; }
+.style-detail .controls .with-suffix input { width: 44px; }
+.controls select.style-pick { flex: 0 0 46px; width: 46px; padding: 2px 4px; color: var(--muted); }
+.controls select.style-pick.linked { flex: 1 1 auto; width: auto; max-width: 100%; padding: 2px 6px; }
+select.style-pick.linked { color: #6d28d9; background: #f5f3ff; border-color: #c4b5fd; }

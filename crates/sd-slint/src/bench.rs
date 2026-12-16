@@ -24,18 +24,13 @@ const WORK_BUDGET_MS: f64 = 10.0;
 const DROPPED_LIMIT: f64 = 0.01;
 
 pub fn run(poc_root: &Path, browser: Browser) -> Result<bool, String> {
-    let root = poc_root
-        .canonicalize()
-        .map_err(|e| format!("{}: {e}", poc_root.display()))?;
+    let root = poc_root.canonicalize().map_err(|e| format!("{}: {e}", poc_root.display()))?;
     let out_dir = root.join("out");
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
     if !root.join("../ui/src/wasm/sd_wasm.js").exists() {
         return Err("ui/src/wasm がありません。先に wasm-pack build crates/sd-wasm --release --target web --out-dir ../../ui/src/wasm を実行してください".into());
     }
-    let work = Workspace {
-        web_dir: root.join("web"),
-        chrome_profile: out_dir.join(".chrome-profile"),
-    };
+    let work = Workspace { web_dir: root.join("web"), chrome_profile: out_dir.join(".chrome-profile") };
     // ページはエディタの描画（ui/）とフォント（fonts/）も読むので、リポジトリ直下から配信する
     let (port, results) = serve(root.join(".."))?;
 
@@ -74,9 +69,7 @@ fn passes(v: &serde_json::Value) -> bool {
     let p95 = v["workMs"]["p95"].as_f64().unwrap_or(f64::INFINITY);
     let dropped = v["droppedFrames"].as_f64().unwrap_or(f64::INFINITY);
     let frames = v["frames"].as_f64().unwrap_or(1.0);
-    p95 <= WORK_BUDGET_MS
-        && dropped / frames <= DROPPED_LIMIT
-        && v["undoOk"].as_bool() == Some(true)
+    p95 <= WORK_BUDGET_MS && dropped / frames <= DROPPED_LIMIT && v["undoOk"].as_bool() == Some(true)
 }
 
 fn cpu_name() -> String {
@@ -91,11 +84,7 @@ fn cpu_name() -> String {
 
 fn report(rows: &[(&str, &str, serde_json::Value, bool)], browser: Browser) -> String {
     let mut s = String::new();
-    let f = |v: &serde_json::Value| {
-        v.as_f64()
-            .map(|x| format!("{x:.2}"))
-            .unwrap_or_else(|| "-".into())
-    };
+    let f = |v: &serde_json::Value| v.as_f64().map(|x| format!("{x:.2}")).unwrap_or_else(|| "-".into());
     let _ = writeln!(s, "# 速さの計測（500要素、{}）\n", browser.label());
     let _ = writeln!(s, "- CPU: {}", cpu_name());
     if let Some(ua) = rows.first().and_then(|r| r.2["userAgent"].as_str()) {
@@ -125,19 +114,13 @@ fn report(rows: &[(&str, &str, serde_json::Value, bool)], browser: Browser) -> S
             v["droppedFrames"],
             v["frames"],
             v["wasmCallsPerFrame"],
-            if v["undoOk"].as_bool() == Some(true) {
-                "OK"
-            } else {
-                "NG"
-            },
+            if v["undoOk"].as_bool() == Some(true) { "OK" } else { "NG" },
             if *ok { "OK" } else { "NG" },
         );
     }
     let _ = writeln!(s, "\n準備にかかった時間（ms）:\n");
-    let _ = writeln!(
-        s,
-        "| 場面 | WASM とフォントの読み込み | 文書の読み込み（中核） | DOM の構築と初回の改行 |"
-    );
+    let _ =
+        writeln!(s, "| 場面 | WASM とフォントの読み込み | 文書の読み込み（中核） | DOM の構築と初回の改行 |");
     let _ = writeln!(s, "|---|---|---|---|");
     for (scenario, _, v, _) in rows {
         let _ = writeln!(

@@ -35,10 +35,7 @@ struct Rect {
 
 impl Rect {
     fn max_diff(&self, o: &Rect) -> f64 {
-        [self.x - o.x, self.y - o.y, self.w - o.w, self.h - o.h]
-            .into_iter()
-            .map(f64::abs)
-            .fold(0.0, f64::max)
+        [self.x - o.x, self.y - o.y, self.w - o.w, self.h - o.h].into_iter().map(f64::abs).fold(0.0, f64::max)
     }
 }
 
@@ -56,10 +53,7 @@ impl Image {
 }
 
 fn color_diff(a: [u8; 3], b: [u8; 3]) -> i32 {
-    (0..3)
-        .map(|i| (a[i] as i32 - b[i] as i32).abs())
-        .max()
-        .unwrap()
+    (0..3).map(|i| (a[i] as i32 - b[i] as i32).abs()).max().unwrap()
 }
 
 // ---------------------------------------------------------------------------
@@ -82,19 +76,12 @@ impl Platform for Headless {
 fn render_slint(g: &Generated, ids: &[String]) -> Result<(Image, HashMap<String, Rect>), String> {
     let result = compile(&g.out, g.source.clone(), Some((1, 19)));
     if result.has_errors() {
-        return Err(format!(
-            "{}: コンパイルできません\n{}",
-            g.out.display(),
-            error_text(&result)
-        ));
+        return Err(format!("{}: コンパイルできません\n{}", g.out.display(), error_text(&result)));
     }
-    let def = result
-        .component(&format!("{}PreviewWindow", g.doc.name))
-        .ok_or("コンポーネントが見つかりません")?;
+    let def =
+        result.component(&format!("{}PreviewWindow", g.doc.name)).ok_or("コンポーネントが見つかりません")?;
     let instance = def.create().map_err(|e| e.to_string())?;
-    let window = LAST_WINDOW
-        .with(|w| w.borrow_mut().take())
-        .ok_or("Slint のウィンドウが作られていません")?;
+    let window = LAST_WINDOW.with(|w| w.borrow_mut().take()).ok_or("Slint のウィンドウが作られていません")?;
 
     let (w, h) = root_size(&g.doc);
     window.set_size(slint::PhysicalSize::new(w, h));
@@ -116,15 +103,7 @@ fn render_slint(g: &Generated, ids: &[String]) -> Result<(Image, HashMap<String,
                 other => Err(format!("{id} の {key} を読めません: {other:?}")),
             }
         };
-        rects.insert(
-            id.clone(),
-            Rect {
-                x: get("x")?,
-                y: get("y")?,
-                w: get("w")?,
-                h: get("h")?,
-            },
-        );
+        rects.insert(id.clone(), Rect { x: get("x")?, y: get("y")?, w: get("w")?, h: get("h")? });
     }
     instance.hide().map_err(|e| e.to_string())?;
     Ok((Image { w, h, rgb }, rects))
@@ -139,12 +118,7 @@ struct WebResult {
     lines: HashMap<String, Vec<String>>,
     fonts_ok: bool,
 }
-fn render_web(
-    g: &Generated,
-    port: u16,
-    browser: Browser,
-    work: &Workspace,
-) -> Result<WebResult, String> {
+fn render_web(g: &Generated, port: u16, browser: Browser, work: &Workspace) -> Result<WebResult, String> {
     let (w, h) = root_size(&g.doc);
     let html_path = g.out_dir.join(format!("{}.web.html", g.stem));
     // JSON を <script> に埋め込むので、</script> で途切れないようにする
@@ -174,39 +148,18 @@ html, body {{ margin: 0; padding: 0; background: #fff; }}
     let mut rects = HashMap::new();
     for (id, r) in v["elements"].as_object().ok_or("elements がありません")? {
         let f = |k: &str| r[k].as_f64().unwrap_or(f64::NAN);
-        rects.insert(
-            id.clone(),
-            Rect {
-                x: f("x"),
-                y: f("y"),
-                w: f("w"),
-                h: f("h"),
-            },
-        );
+        rects.insert(id.clone(), Rect { x: f("x"), y: f("y"), w: f("w"), h: f("h") });
     }
     let mut lines = HashMap::new();
     for (id, l) in v["lines"].as_object().ok_or("lines がありません")? {
-        let l = l
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s.as_str().unwrap_or("").to_string())
-            .collect();
+        let l = l.as_array().unwrap().iter().map(|s| s.as_str().unwrap_or("").to_string()).collect();
         lines.insert(id.clone(), l);
     }
     let image = read_png(&shot)?;
     if image.w != w || image.h != h {
-        return Err(format!(
-            "Web 側の画面写真の大きさが {}x{} です（期待: {w}x{h}）",
-            image.w, image.h
-        ));
+        return Err(format!("Web 側の画面写真の大きさが {}x{} です（期待: {w}x{h}）", image.w, image.h));
     }
-    Ok(WebResult {
-        image,
-        rects,
-        lines,
-        fonts_ok: v["fontsOk"].as_bool().unwrap_or(false),
-    })
+    Ok(WebResult { image, rects, lines, fonts_ok: v["fontsOk"].as_bool().unwrap_or(false) })
 }
 
 // ---------------------------------------------------------------------------
@@ -235,11 +188,7 @@ fn read_png(path: &Path) -> Result<Image, String> {
             _ => return Err("対応していない PNG です".into()),
         }
     }
-    Ok(Image {
-        w: info.width,
-        h: info.height,
-        rgb,
-    })
+    Ok(Image { w: info.width, h: info.height, rgb })
 }
 
 fn write_png(path: &Path, w: u32, h: u32, rgb: &[u8]) -> Result<(), String> {
@@ -279,9 +228,7 @@ fn ink_bands(img: &Image, region: (u32, u32, u32, u32)) -> Vec<Band> {
     let mut bands: Vec<Band> = Vec::new();
     let mut gap = u32::MAX;
     for y in y0..y1 {
-        let ink: Vec<u32> = (x0..x1)
-            .filter(|&x| color_diff(img.px(x, y), bg) > INK_THRESHOLD)
-            .collect();
+        let ink: Vec<u32> = (x0..x1).filter(|&x| color_diff(img.px(x, y), bg) > INK_THRESHOLD).collect();
         if ink.is_empty() {
             gap = gap.saturating_add(1);
             continue;
@@ -294,12 +241,7 @@ fn ink_bands(img: &Image, region: (u32, u32, u32, u32)) -> Vec<Band> {
                 b.left = b.left.min(l);
                 b.right = b.right.max(r);
             }
-            _ => bands.push(Band {
-                top: y,
-                bottom: y,
-                left: l,
-                right: r,
-            }),
+            _ => bands.push(Band { top: y, bottom: y, left: l, right: r }),
         }
         gap = 0;
     }
@@ -322,13 +264,7 @@ impl TextCheck {
     }
 }
 
-fn check_text(
-    id: &str,
-    font_size: f32,
-    web: &WebResult,
-    slint_img: &Image,
-    slint_rect: &Rect,
-) -> TextCheck {
+fn check_text(id: &str, font_size: f32, web: &WebResult, slint_img: &Image, slint_rect: &Rect) -> TextCheck {
     let wr = web.rects[id];
     let (w, h) = (slint_img.w, slint_img.h);
     // 両方の領域を合わせ、1px 広げて調べる
@@ -336,14 +272,8 @@ fn check_text(
     let region = (
         clamp(wr.x.min(slint_rect.x).floor() - 1.0, w),
         clamp(wr.y.min(slint_rect.y).floor() - 1.0, h),
-        clamp(
-            (wr.x + wr.w).max(slint_rect.x + slint_rect.w).ceil() + 1.0,
-            w,
-        ),
-        clamp(
-            (wr.y + wr.h).max(slint_rect.y + slint_rect.h).ceil() + 1.0,
-            h,
-        ),
+        clamp((wr.x + wr.w).max(slint_rect.x + slint_rect.w).ceil() + 1.0, w),
+        clamp((wr.y + wr.h).max(slint_rect.y + slint_rect.h).ceil() + 1.0, h),
     );
     let a = ink_bands(&web.image, region);
     let b = ink_bands(slint_img, region);
@@ -351,11 +281,7 @@ fn check_text(
         .iter()
         .zip(&b)
         .flat_map(|(p, q)| {
-            [
-                p.left as f64 - q.left as f64,
-                p.right as f64 - q.right as f64,
-                p.top as f64 - q.top as f64,
-            ]
+            [p.left as f64 - q.left as f64, p.right as f64 - q.right as f64, p.top as f64 - q.top as f64]
         })
         .map(f64::abs)
         .fold(0.0, f64::max);
@@ -375,9 +301,7 @@ fn check_text(
 
 fn root_size(doc: &sd_core::Document) -> (u32, u32) {
     match (doc.root.width, doc.root.height) {
-        (sd_core::Sizing::Fixed(w), sd_core::Sizing::Fixed(h)) => {
-            (w.round() as u32, h.round() as u32)
-        }
+        (sd_core::Sizing::Fixed(w), sd_core::Sizing::Fixed(h)) => (w.round() as u32, h.round() as u32),
         _ => unreachable!("検証で最上位のフレームは固定サイズに限っている"),
     }
 }
@@ -399,9 +323,7 @@ struct FixtureResult {
 
 impl FixtureResult {
     fn rects_ok(&self) -> bool {
-        self.rect_diffs
-            .iter()
-            .all(|(_, d, _, _)| *d <= RECT_TOLERANCE)
+        self.rect_diffs.iter().all(|(_, d, _, _)| *d <= RECT_TOLERANCE)
     }
     fn texts_ok(&self) -> bool {
         self.texts.iter().all(TextCheck::ok)
@@ -420,21 +342,13 @@ fn compare_one(
     let ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
 
     let (slint_img, slint_rects) = render_slint(&g, &ids)?;
-    write_png(
-        &g.out_dir.join(format!("{}.slint.png", g.stem)),
-        slint_img.w,
-        slint_img.h,
-        &slint_img.rgb,
-    )?;
+    write_png(&g.out_dir.join(format!("{}.slint.png", g.stem)), slint_img.w, slint_img.h, &slint_img.rgb)?;
     let web = render_web(&g, port, browser, work)?;
 
     let mut rect_diffs: Vec<_> = ids
         .iter()
         .map(|id| {
-            let (a, b) = (
-                web.rects.get(id).copied().unwrap_or_default(),
-                slint_rects[id],
-            );
+            let (a, b) = (web.rects.get(id).copied().unwrap_or_default(), slint_rects[id]);
             (id.clone(), a.max_diff(&b), a, b)
         })
         .collect();
@@ -443,13 +357,9 @@ fn compare_one(
     let texts = nodes
         .iter()
         .filter_map(|n| match &n.kind {
-            sd_core::NodeKind::Text(t) => Some(check_text(
-                &n.id,
-                t.font_size,
-                &web,
-                &slint_img,
-                &slint_rects[&n.id],
-            )),
+            sd_core::NodeKind::Text(t) => {
+                Some(check_text(&n.id, t.font_size, &web, &slint_img, &slint_rects[&n.id]))
+            }
             _ => None,
         })
         .collect();
@@ -473,13 +383,7 @@ fn compare_one(
             }
         }
     }
-    write_png(
-        &g.out_dir
-            .join(format!("{}.compare{}.png", g.stem, browser.suffix())),
-        cw,
-        h,
-        &canvas,
-    )?;
+    write_png(&g.out_dir.join(format!("{}.compare{}.png", g.stem, browser.suffix())), cw, h, &canvas)?;
 
     Ok(FixtureResult {
         stem: g.stem,
@@ -495,16 +399,10 @@ pub fn run(designs: &[PathBuf], browser: Browser) -> Result<bool, String> {
     slint::platform::set_platform(Box::new(Headless)).map_err(|e| format!("{e:?}"))?;
     // デザインのフォルダの1つ上が poc/。ページはエディタの描画（ui/）とフォント（fonts/）も読むので、
     // リポジトリ直下から配信する
-    let site_root = designs[0]
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join("..")
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
-    let work = Workspace {
-        web_dir: site_root.join("web"),
-        chrome_profile: site_root.join("out/.chrome-profile"),
-    };
+    let site_root =
+        designs[0].parent().unwrap_or(Path::new(".")).join("..").canonicalize().map_err(|e| e.to_string())?;
+    let work =
+        Workspace { web_dir: site_root.join("web"), chrome_profile: site_root.join("out/.chrome-profile") };
     let (port, _results) = serve(site_root.join(".."))?;
 
     let mut results = Vec::new();
@@ -525,9 +423,7 @@ pub fn run(designs: &[PathBuf], browser: Browser) -> Result<bool, String> {
     let path = out_dir.join(format!("report{}.md", browser.suffix()));
     std::fs::write(&path, report).map_err(|e| e.to_string())?;
     println!("結果: {}", path.display());
-    Ok(results
-        .iter()
-        .all(|r| r.rects_ok() && r.texts_ok() && r.fonts_ok))
+    Ok(results.iter().all(|r| r.rects_ok() && r.texts_ok() && r.fonts_ok))
 }
 
 fn report(results: &[FixtureResult], browser: Browser) -> String {
@@ -537,10 +433,7 @@ fn report(results: &[FixtureResult], browser: Browser) -> String {
         s,
         "合格基準: 位置と大きさの差が {RECT_TOLERANCE}px 以内、文字の行数が一致し、各行の端の差が基準以内。\n"
     );
-    let _ = writeln!(
-        s,
-        "| デザイン | 位置の最大差 | 位置 | 改行 | 異なる画素 | Web のフォント |"
-    );
+    let _ = writeln!(s, "| デザイン | 位置の最大差 | 位置 | 改行 | 異なる画素 | Web のフォント |");
     let _ = writeln!(s, "|---|---|---|---|---|---|");
     for r in results {
         let max = r.rect_diffs.first().map(|d| d.1).unwrap_or(0.0);
@@ -552,36 +445,21 @@ fn report(results: &[FixtureResult], browser: Browser) -> String {
             ok(r.rects_ok()),
             ok(r.texts_ok()),
             r.pixel_diff_ratio * 100.0,
-            if r.fonts_ok {
-                "読み込み済み"
-            } else {
-                "未読み込み"
-            }
+            if r.fonts_ok { "読み込み済み" } else { "未読み込み" }
         );
     }
 
     for r in results {
         let _ = writeln!(s, "\n## {}\n", r.stem);
-        let _ = writeln!(
-            s,
-            "比較画像: `{}.compare{}.png`（左から Web、Slint、差）\n",
-            r.stem,
-            browser.suffix()
-        );
+        let _ =
+            writeln!(s, "比較画像: `{}.compare{}.png`（左から Web、Slint、差）\n", r.stem, browser.suffix());
 
-        let bad: Vec<_> = r
-            .rect_diffs
-            .iter()
-            .filter(|d| d.1 > RECT_TOLERANCE)
-            .collect();
+        let bad: Vec<_> = r.rect_diffs.iter().filter(|d| d.1 > RECT_TOLERANCE).collect();
         if bad.is_empty() {
             let _ = writeln!(s, "位置と大きさ: すべて {RECT_TOLERANCE}px 以内\n");
         } else {
             let _ = writeln!(s, "位置と大きさが {RECT_TOLERANCE}px を超えてずれた要素:\n");
-            let _ = writeln!(
-                s,
-                "| 要素 | 最大差 | Web (x, y, w, h) | Slint (x, y, w, h) |"
-            );
+            let _ = writeln!(s, "| 要素 | 最大差 | Web (x, y, w, h) | Slint (x, y, w, h) |");
             let _ = writeln!(s, "|---|---|---|---|");
             for (id, d, a, b) in bad {
                 let _ = writeln!(s, "| {id} | {d:.2}px | {} | {} |", fmt_rect(a), fmt_rect(b));
@@ -590,10 +468,7 @@ fn report(results: &[FixtureResult], browser: Browser) -> String {
         }
 
         if !r.texts.is_empty() {
-            let _ = writeln!(
-                s,
-                "| 文字 | 行数 Web / Slint | 行端の最大差 / 基準 | 判定 | Web の行 |"
-            );
+            let _ = writeln!(s, "| 文字 | 行数 Web / Slint | 行端の最大差 / 基準 | 判定 | Web の行 |");
             let _ = writeln!(s, "|---|---|---|---|---|");
             for t in &r.texts {
                 let _ = writeln!(
