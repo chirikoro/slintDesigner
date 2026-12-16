@@ -28,8 +28,13 @@ fn err(e: impl std::fmt::Display) -> String {
 
 #[derive(Serialize)]
 struct Opened {
-    path: String,
+    /// 文書（.json）の保存先。`.slint` から開いたときは、まだない。
+    path: Option<String>,
+    /// 画像の相対パスの基準になるファイル。文書なら保存先、`.slint` から開いたならその `.slint`。
+    base: String,
     json: String,
+    /// `.slint` から開いたとき、書き出した後にコードが手で直されていたか（その変更は失われる）
+    edited: bool,
 }
 
 fn parse(json: &str) -> Result<Document> {
@@ -40,37 +45,114 @@ fn issues_text(issues: Vec<sd_core::Issue>) -> String {
     issues.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("\n")
 }
 
+/// 文書か、このツールが書き出した `.slint` を開く。
 #[tauri::command]
 async fn open_document(app: AppHandle) -> Result<Option<Opened>> {
-    let Some(file) = app.dialog().file().add_filter("slintDesigner の文書", &["json"]).blocking_pick_file()
+    let Some(file) = app
+        .dialog()
+        .file()
+        .add_filter("slintDesigner の文書・書き出した .slint", &["json", "slint"])
+        .blocking_pick_file()
     else {
         return Ok(None);
     };
     let path = file.into_path().map_err(err)?;
-    let json = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    parse(&json)?; // 読めない文書は開かない
-    Ok(Some(Opened { path: path.display().to_string(), json }))
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let base = path.display().to_string();
+    if path.extension().is_some_and(|e| e == "slint") {
+        let imported = sd_core::from_slint(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let json = sd_core::to_json(&imported.doc);
+        return Ok(Some(Opened { path: None, base, json, edited: imported.edited }));
+    }
+    parse(&text)?; // 読めない文書は開かない
+    Ok(Some(Opened { path: Some(base.clone()), base, json: text, edited: false }))
 }
 
+#[derive(Serialize)]
+struct Saved {
+    path: String,
+    /// 保存先のフォルダが基準のファイルと違うため、画像の相対パスを直したもの（[元, 新]）
+    moved_images: Vec<(String, String)>,
+}
+
+/// 文書を保存する。`path` がなければ保存先を尋ねる。`base` は画像の相対パスの基準になっているファイル。
 #[tauri::command]
-async fn save_document(app: AppHandle, json: String, path: Option<String>) -> Result<Option<String>> {
+async fn save_document(
+    app: AppHandle,
+    json: String,
+    path: Option<String>,
+    base: Option<String>,
+) -> Result<Option<Saved>> {
+    let base_dir = base.as_deref().and_then(|b| Path::new(b).parent()).map(Path::to_path_buf);
     let path = match path {
         Some(p) => PathBuf::from(p),
         None => {
-            let Some(file) = app
+            let name = base
+                .as_deref()
+                .and_then(|b| Path::new(b).file_stem())
+                .map_or("design".into(), |s| s.to_string_lossy().into_owned());
+            let mut dialog = app
                 .dialog()
                 .file()
                 .add_filter("slintDesigner の文書", &["json"])
-                .set_file_name("design.json")
-                .blocking_save_file()
-            else {
+                .set_file_name(format!("{name}.json"));
+            if let Some(dir) = &base_dir {
+                dialog = dialog.set_directory(dir);
+            }
+            let Some(file) = dialog.blocking_save_file() else {
                 return Ok(None);
             };
             file.into_path().map_err(err)?
         }
     };
+    let dir = path.parent().ok_or("保存先のフォルダがありません")?;
+    let mut json = json;
+    let mut moved_images = Vec::new();
+    if let Some(from) = base_dir.as_deref().filter(|d| *d != dir) {
+        let mut doc = parse(&json)?;
+        rebase_images(&mut doc.root, from, dir, &mut moved_images);
+        if !moved_images.is_empty() {
+            json = sd_core::to_json(&doc);
+        }
+    }
     std::fs::write(&path, json).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(Some(path.display().to_string()))
+    Ok(Some(Saved { path: path.display().to_string(), moved_images }))
+}
+
+/// 画像の相対パスを、`from` のフォルダからではなく `to` のフォルダからのものに直す。
+fn rebase_images(n: &mut sd_core::Node, from: &Path, to: &Path, moved: &mut Vec<(String, String)>) {
+    if let sd_core::NodeKind::Image(img) = &mut n.kind
+        && let Some(new) = rebase(&img.src, from, to)
+    {
+        moved.push((std::mem::replace(&mut img.src, new.clone()), new));
+    }
+    if let Some(children) = n.children_mut() {
+        children.iter_mut().for_each(|c| rebase_images(c, from, to, moved));
+    }
+}
+
+fn rebase(src: &str, from: &Path, to: &Path) -> Option<String> {
+    if src.is_empty() || Path::new(src).is_absolute() {
+        return None;
+    }
+    let file = normalize(&from.join(src));
+    let new = format!("{}{}", relative_dir(to, file.parent()?), file.file_name()?.to_string_lossy());
+    (new != src).then_some(new)
+}
+
+/// `..` と `.` を、ファイルを見ずに取り除く。
+fn normalize(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// `from` のフォルダから `to` のフォルダへの相対パス（末尾に / を付ける。同じなら空）。
@@ -131,6 +213,7 @@ async fn export_slint(app: AppHandle, json: String, doc_path: Option<String>) ->
         font_imports: FONTS.iter().map(|(name, _)| format!("fonts/{name}")).collect(),
         probe: false,
         preview_window: false,
+        embed_design: true,
     };
     let source = sd_core::to_slint(&doc, &opts).map_err(issues_text)?;
     std::fs::write(&out, source).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -229,6 +312,7 @@ async fn preview(
         font_imports: fonts.iter().map(|p| p.display().to_string()).collect(),
         probe: false,
         preview_window: true,
+        embed_design: false,
     };
     let source = match sd_core::to_slint(&doc, &opts) {
         Ok(s) => s,
@@ -269,7 +353,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::relative_dir;
+    use super::{rebase, relative_dir};
     use std::path::Path;
 
     #[test]
@@ -277,5 +361,14 @@ mod tests {
         assert_eq!(relative_dir(Path::new("/a/b"), Path::new("/a/b")), "");
         assert_eq!(relative_dir(Path::new("/a/b/out"), Path::new("/a/b")), "../");
         assert_eq!(relative_dir(Path::new("/a/x"), Path::new("/a/b/c")), "../b/c/");
+    }
+
+    #[test]
+    fn rebases_image_paths() {
+        let (a, b) = (Path::new("/p/out"), Path::new("/p"));
+        assert_eq!(rebase("../images/x.png", a, b).as_deref(), Some("images/x.png"));
+        assert_eq!(rebase("images/x.png", b, a).as_deref(), Some("../images/x.png"));
+        assert_eq!(rebase("images/x.png", b, b), None);
+        assert_eq!(rebase("/abs/x.png", a, b), None);
     }
 }

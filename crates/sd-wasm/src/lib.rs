@@ -171,6 +171,7 @@ impl Editor {
             font_imports,
             probe: false,
             preview_window: false,
+            embed_design: true,
         };
         sd_core::to_slint(self.0.document(), &opts).map_err(|issues| {
             let list: Vec<String> = issues.iter().map(|i| i.to_string()).collect();
@@ -264,4 +265,12 @@ pub fn is_expose_name(name: &str) -> bool {
 #[wasm_bindgen(js_name = isStyleName)]
 pub fn is_style_name(name: &str) -> bool {
     sd_core::validate::is_style_name(name)
+}
+
+/// 書き出した `.slint` から、同梱したデザインを取り出す。
+/// `{ "json": 文書の JSON, "edited": 書き出した後にコードが直されたか }` の JSON を返す。
+#[wasm_bindgen(js_name = importSlint)]
+pub fn import_slint(source: &str) -> Result<String, JsError> {
+    let imported = sd_core::from_slint(source).map_err(|e| JsError::new(&e.to_string()))?;
+    Ok(serde_json::json!({ "json": sd_core::to_json(&imported.doc), "edited": imported.edited }).to_string())
 }

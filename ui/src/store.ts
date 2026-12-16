@@ -12,6 +12,11 @@ export class Store {
   selection: string[] = [];
   /** 保存先のパス。まだ保存していなければ null。 */
   path: string | null = null;
+  /**
+   * 画像の相対パスの基準になるファイル。ふだんは保存先と同じ。
+   * 書き出した `.slint` から開いた文書では、保存するまでその `.slint`。
+   */
+  base: string | null = null;
   dirty = false;
 
   private byId = new Map<string, Node>();
@@ -26,10 +31,11 @@ export class Store {
   }
 
   /** 新しい文書に差し替える。 */
-  replace(editor: Editor, path: string | null) {
+  replace(editor: Editor, path: string | null, base: string | null = path) {
     this.editor.free();
     this.editor = editor;
     this.path = path;
+    this.base = base;
     this.dirty = false;
     this.selection = [];
     this.refresh();

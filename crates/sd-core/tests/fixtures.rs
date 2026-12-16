@@ -48,3 +48,23 @@ fn all_fixtures_round_trip() {
         assert_eq!(doc, again, "{} が保存形式として往復できません", path.display());
     }
 }
+
+#[test]
+fn all_fixtures_reopen_from_exported_slint() {
+    for path in fixtures() {
+        let doc = sd_core::from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let export = |doc: &sd_core::Document, prefix: &str| {
+            let opts = sd_core::SlintOptions {
+                asset_prefix: prefix.into(),
+                embed_design: true,
+                ..Default::default()
+            };
+            sd_core::to_slint(doc, &opts).unwrap_or_else(|issues| panic!("{}: {issues:?}", path.display()))
+        };
+        let out = export(&doc, "../");
+        let back = sd_core::from_slint(&out).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert!(!back.edited, "{}: 手で直していないのに変更ありと判定された", path.display());
+        // 開き直した文書（画像は .slint からの相対パス）を同じ場所へ書き出すと、まったく同じファイルになる
+        assert_eq!(export(&back.doc, ""), out, "{} を開き直すと内容が変わります", path.display());
+    }
+}

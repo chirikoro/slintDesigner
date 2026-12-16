@@ -88,6 +88,8 @@ pub struct Generated {
     pub json: String,
     /// デザインのファイル名（拡張子なし）
     pub stem: String,
+    /// 生成に使った設定
+    pub opts: sd_core::SlintOptions,
 }
 
 /// デザインを読み込み、`.slint` を生成して書き出す。
@@ -121,6 +123,7 @@ pub fn generate(design: &Path, probe: bool) -> Result<Generated, String> {
         font_imports,
         probe,
         preview_window: true,
+        embed_design: false,
     };
     let source = sd_core::to_slint(&doc, &opts).map_err(|issues| {
         let list: Vec<String> = issues.iter().map(|i| format!("  - {i}")).collect();
@@ -131,7 +134,7 @@ pub fn generate(design: &Path, probe: bool) -> Result<Generated, String> {
     let stem = design.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let out = out_dir.join(format!("{stem}.slint"));
     std::fs::write(&out, &source).map_err(|e| e.to_string())?;
-    Ok(Generated { doc, out, out_dir, source, json, stem })
+    Ok(Generated { doc, out, out_dir, source, json, stem, opts })
 }
 
 /// エディションはエンジニア側のビルド設定で決まり、`.slint` には書けない。
@@ -177,14 +180,27 @@ pub fn error_text(result: &slint_interpreter::CompilationResult) -> String {
 
 fn check(design: &Path) -> Result<(), ()> {
     let g = generate(design, false).map_err(|e| eprintln!("NG  {e}"))?;
-    // エンジニアが使う形: 書き出したファイル（Window を含まない）を、アプリの Window から import する。
-    // 確認用のウィンドウを除き、中身のコンポーネントを export に戻せば、書き出す内容と同じになる。
-    let inner = format!("component {} inherits Rectangle", g.doc.name);
-    let export_source = g.source.split("\n// 確認用:").next().unwrap_or_default().replacen(
-        &inner,
-        &format!("export {inner}"),
-        1,
-    );
+    // エンジニアが使う形: アプリ本体と同じ設定で書き出したファイル（Window を含まず、デザインを同梱する）を、
+    // アプリの Window から import する。
+    let export_opts =
+        sd_core::SlintOptions { probe: false, preview_window: false, embed_design: true, ..g.opts.clone() };
+    let export_source = sd_core::to_slint(&g.doc, &export_opts).map_err(|_| ())?;
+    // 書き出したファイルを開き直せること: 同梱したデザインを取り出し、同じ場所へ書き出すと同じ内容になる
+    let reopened = sd_core::from_slint(&export_source).map_err(|e| e.to_string()).and_then(|i| {
+        let again = sd_core::SlintOptions { asset_prefix: String::new(), ..export_opts.clone() };
+        match sd_core::to_slint(&i.doc, &again) {
+            Ok(s) if s == export_source && !i.edited => Ok(()),
+            Ok(_) => Err("開き直すと内容が変わります".into()),
+            Err(issues) => Err(format!("{issues:?}")),
+        }
+    });
+    match reopened {
+        Ok(()) => println!("OK  {}（開き直し）", design.display()),
+        Err(e) => {
+            println!("NG  {}（開き直し）: {e}", design.display());
+            return Err(());
+        }
+    }
     let export_path = g.out_dir.join(format!("{}.export.slint", g.stem));
     let app_path = g.out_dir.join(format!("{}.app.slint", g.stem));
     // アプリ側から、公開したすべての接点を使う（エンジニアが書くコードと同じ形）

@@ -19,6 +19,8 @@ pub struct SlintOptions {
     /// 単体で表示する（プレビュー・比較）ため、コンポーネントを包む Window を末尾に足す。
     /// アプリに組み込むファイルには付けない（アプリ側の Window から import して使うため）。
     pub preview_window: bool,
+    /// 開き直せるよう、末尾にデザインを同梱する（アプリに組み込むために書き出すファイル）。
+    pub embed_design: bool,
 }
 
 /// 文書を `.slint` に変換する。検証に失敗したら問題の一覧を返す。
@@ -109,7 +111,11 @@ pub fn to_slint(doc: &Document, opts: &SlintOptions) -> Result<String, Vec<Issue
         w.line(&format!("inner := {} {{ }}", doc.name));
         w.close();
     }
-    Ok(w.out)
+    let mut out = w.out;
+    if opts.embed_design {
+        crate::embed::append(&mut out, doc, &opts.asset_prefix);
+    }
+    Ok(out)
 }
 
 const PROBES: [(&str, &str); 4] =

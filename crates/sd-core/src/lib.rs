@@ -5,6 +5,7 @@
 
 pub mod color;
 pub mod editor;
+pub mod embed;
 pub mod model;
 pub mod slint;
 pub mod style;
@@ -14,6 +15,7 @@ pub mod widget;
 
 pub use color::Color;
 pub use editor::{EditError, Editor};
+pub use embed::{ImportError, Imported, from_slint};
 pub use model::*;
 pub use slint::{Api, ApiKind, SlintOptions, api, to_slint};
 pub use text::TextLayouter;

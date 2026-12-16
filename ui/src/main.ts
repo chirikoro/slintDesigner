@@ -10,7 +10,7 @@ import { Layers } from "./layers";
 import { StylesPanel } from "./styles";
 import { platform } from "./platform";
 import { Store } from "./store";
-import { children, type Node, type WidgetKind } from "./types";
+import { children, type ImageNode, type Node, type WidgetKind } from "./types";
 
 const FAMILY = "Noto Sans JP";
 
@@ -53,7 +53,7 @@ async function start() {
   await registerFonts(layouter, [regularUrl, boldUrl]);
 
   const store = new Store(new Editor(JSON.stringify(NEW_DOCUMENT)), (m) => toast(m));
-  assets.url = (src: string) => platform.assetUrl(src, store.path);
+  assets.url = (src: string) => platform.assetUrl(src, store.base);
 
   const canvas = new Canvas(store, layouter, $("#stage"), $("#page-host"), $("#overlay"));
   new Layers(store, $("#layers"));
@@ -80,7 +80,7 @@ async function start() {
     }
   }
 
-  const pickImage = () => platform.pickImage(store.path);
+  const pickImage = () => platform.pickImage(store.base);
 
   function confirmDiscard() {
     return !store.dirty || confirm("保存していない変更があります。破棄しますか？");
@@ -94,25 +94,51 @@ async function start() {
       guard(async () => {
         if (!confirmDiscard()) return;
         const opened = await platform.openDocument();
-        if (opened) store.replace(new Editor(opened.json), opened.path);
+        if (!opened) return;
+        const message =
+          "このファイルは、書き出した後にコードが変更されています。\n" +
+          "開くと、その変更は失われ、デザインは書き出した時点のものになります。開きますか？";
+        if (opened.edited && !confirm(message)) return;
+        store.replace(new Editor(opened.json), opened.path, opened.base);
+        if (!opened.path) {
+          toast("書き出した .slint からデザインを開きました。保存すると、デザインの文書（.json）として保存します", "info");
+        }
       }),
     save: (saveAs = false) =>
       guard(async () => {
-        const path = await platform.saveDocument(store.editor.toJson(), store.path, saveAs);
-        if (!path) return;
+        const saved = await platform.saveDocument(store.editor.toJson(), store.path, saveAs, store.base);
+        if (!saved) return;
+        const { path, moved_images } = saved;
+        // 保存先のフォルダが変わると、画像の相対パスも変わる。保存したファイルと同じ値にそろえる
+        if (moved_images.length) {
+          const moved = new Map(moved_images);
+          const images: ImageNode[] = [];
+          const walk = (n: Node) => {
+            if (n.type === "image") images.push(n);
+            children(n).forEach(walk);
+          };
+          walk(store.doc.root);
+          store.edit((ed) => {
+            for (const n of images) {
+              const src = moved.get(n.src);
+              if (src !== undefined) ed.update(n.id, JSON.stringify({ ...n, src }));
+            }
+          });
+        }
         store.path = path;
+        store.base = path;
         store.dirty = false;
         updateToolbar();
         toast(`保存しました: ${path}`, "info");
       }),
     export: () =>
       guard(async () => {
-        const path = await platform.exportSlint(store.editor.toJson(), store.path);
+        const path = await platform.exportSlint(store.editor.toJson(), store.base);
         if (path) toast(`書き出しました: ${path}`, "info");
       }),
     preview: () =>
       guard(async () => {
-        const problems = await platform.preview(store.editor.toJson(), store.path);
+        const problems = await platform.preview(store.editor.toJson(), store.base);
         if (problems.length) toast(problems.join("\n"));
       }),
     add: (type: Exclude<Node["type"], "widget">) => guard(() => addNode(type)),
@@ -239,7 +265,12 @@ async function start() {
   function updateToolbar() {
     buttons.undo.disabled = !store.editor.canUndo();
     buttons.redo.disabled = !store.editor.canRedo();
-    const name = store.path ? store.path.split("/").pop() : "名前のない文書";
+    const fileName = (p: string) => p.split("/").pop();
+    const name = store.path
+      ? fileName(store.path)
+      : store.base
+        ? `${fileName(store.base)} から開いた文書`
+        : "名前のない文書";
     title.textContent = `${name}${store.dirty ? " ●" : ""}`;
     document.title = `${name} — slintDesigner`;
   }
