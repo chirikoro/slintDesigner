@@ -60,6 +60,155 @@ function applyShape(s, node) {
   if (shadows.length) s.boxShadow = shadows.join(", ");
 }
 
+/**
+ * 同梱部品の描画に使う、中核（WASM）の関数。呼ぶ側が設定する。
+ * - part(nodeJson, part, statesCsv): 状態を重ねた部位の見た目（JSON）
+ * - previewState: 要素 ID → 見せる状態（"hover" など）。エディタで状態ごとの見た目を編集するときに使う
+ */
+export const widgets = {
+  /** @type {(nodeJson: string, part: string, states: string) => string} */
+  part: () => "{}",
+  checkPath: "M 6 12.5 L 10 16.5 L 18 8",
+  /** @type {Map<string, string>} */
+  previewState: new Map(),
+};
+
+/** 部品の、今の状態の並び（中核の part_in と同じ順に重ねる）。 */
+function widgetStates(node) {
+  const states = [];
+  if (node.checked) states.push("on");
+  if (node.enabled === false) states.push("disabled");
+  const preview = widgets.previewState.get(node.id);
+  if (preview && !states.includes(preview)) states.push(preview);
+  return states;
+}
+
+function applyTextPart(s, st, fontFamily) {
+  s.fontFamily = `"${fontFamily}"`;
+  if (st.color) s.color = st.color;
+  if (st.font_size) {
+    s.fontSize = px(st.font_size);
+    s.lineHeight = lineHeight(fontFamily, st.font_size);
+  }
+  s.fontWeight = String(st.font_weight || 400);
+  s.whiteSpace = "pre";
+  s.textSpacingTrim = "space-all";
+}
+
+/** 同梱部品の中身を描く（slint.rs の widget と同じ構造）。 */
+function buildWidget(el, node, fontFamily) {
+  const json = JSON.stringify(node);
+  const states = widgetStates(node).join(",");
+  const part = (name) => JSON.parse(widgets.part(json, name, states));
+  const s = el.style;
+  const child = (tag = "div") => {
+    const c = document.createElement(tag);
+    c.style.position = "absolute";
+    c.style.boxSizing = "border-box";
+    el.appendChild(c);
+    return c;
+  };
+  if (s.position === "" || s.position === "static") s.position = "relative";
+  const p = node.padding || {};
+  switch (node.widget) {
+    case "button": {
+      applyShape(s, part("body"));
+      s.display = "flex";
+      s.justifyContent = "center";
+      s.alignItems = "stretch";
+      s.padding = [p.top, p.right, p.bottom, p.left].map((v) => px(v || 0)).join(" ");
+      const label = document.createElement("div");
+      label.dataset.textPart = "label";
+      applyTextPart(label.style, part("label"), fontFamily);
+      label.style.display = "flex";
+      label.style.alignItems = "center";
+      label.style.flex = "0 0 auto";
+      label.textContent = node.text || "";
+      el.appendChild(label);
+      break;
+    }
+    case "switch": {
+      applyShape(s, part("track"));
+      const k = part("knob");
+      const knob = child();
+      applyShape(knob.style, k);
+      const size = k.size ?? 20;
+      const h = sizeOf(node, "height");
+      const w = sizeOf(node, "width");
+      const m = (h - size) / 2;
+      Object.assign(knob.style, { width: px(size), height: px(size), top: px(m), left: px(node.checked ? w - size - m : m) });
+      break;
+    }
+    case "checkbox": {
+      applyShape(s, part("box"));
+      if (node.checked) {
+        const c = part("check");
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("preserveAspectRatio", "none");
+        Object.assign(svg.style, { position: "absolute", left: "0", top: "0", width: "100%", height: "100%", overflow: "visible" });
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", widgets.checkPath);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", c.color || "#ffffff");
+        path.setAttribute("stroke-width", String(c.stroke_width ?? 2));
+        path.setAttribute("stroke-linecap", "round");
+        // Slint の線の太さは、拡大縮小に関係なく px で指定する
+        path.setAttribute("vector-effect", "non-scaling-stroke");
+        svg.appendChild(path);
+        el.appendChild(svg);
+      }
+      break;
+    }
+    case "text_input": {
+      applyShape(s, part("field"));
+      const t = part("text");
+      const empty = !node.text;
+      const line = child();
+      applyTextPart(line.style, empty ? { ...t, ...part("placeholder") } : t, fontFamily);
+      Object.assign(line.style, {
+        left: px(p.left || 0),
+        top: "0",
+        height: "100%",
+        width: `calc(100% - ${px((p.left || 0) + (p.right || 0))})`,
+        display: "flex",
+        alignItems: "center",
+        overflow: "hidden",
+      });
+      line.textContent = empty ? node.placeholder || "" : node.text;
+      break;
+    }
+    case "slider": {
+      const tr = part("track");
+      const fl = part("fill");
+      const kn = part("knob");
+      const w = sizeOf(node, "width");
+      const h = sizeOf(node, "height");
+      const th = tr.size ?? 4;
+      const size = kn.size ?? 18;
+      const min = node.min ?? 0;
+      const max = node.max ?? 100;
+      const x = ((w - size) * ((node.value ?? 0) - min)) / Math.max(0.0001, max - min);
+      const track = child();
+      applyShape(track.style, tr);
+      Object.assign(track.style, { left: "0", width: "100%", top: px((h - th) / 2), height: px(th) });
+      const fill = child();
+      applyShape(fill.style, fl);
+      Object.assign(fill.style, { left: "0", width: px(x + size / 2), top: px((h - th) / 2), height: px(th) });
+      const knob = child();
+      applyShape(knob.style, kn);
+      Object.assign(knob.style, { left: px(x), top: px((h - size) / 2), width: px(size), height: px(size) });
+      break;
+    }
+  }
+}
+
+/** 固定の大きさ（部品の中の配置計算用。固定でなければ 0）。 */
+function sizeOf(node, key) {
+  const v = node[key];
+  return typeof v === "object" && v !== null ? v.fixed : 0;
+}
+
 export function build(node, parent, fontFamily) {
   const el = document.createElement(node.type === "image" ? "img" : "div");
   el.dataset.id = node.id;
@@ -146,6 +295,9 @@ export function build(node, parent, fontFamily) {
       if (node.wrap) s.overflowWrap = "anywhere";
       s.textAlign = node.align || "left";
       break;
+    case "widget":
+      buildWidget(el, node, fontFamily);
+      break;
     case "image":
       el.src = assets.url(node.src);
       s.objectFit = node.fit || "fill";
@@ -173,6 +325,8 @@ export function roundTextSize(root, doc, axis) {
   const targets = textNodes(doc)
     .filter((n) => n[key] === "hug")
     .map((n) => elementOf(root, n.id));
+  // 部品の中の文字（ボタンの文字）も、Slint では Text なので同じく切り上げる
+  if (axis === "horizontal") targets.push(...root.querySelectorAll("[data-text-part]"));
   const sizes = targets.map((el) => el.getBoundingClientRect()[key]); // 先に全部測ってから変える
   targets.forEach((el, i) => (el.style[key] = px(Math.ceil(sizes[i] - 1e-3))));
 }

@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "name": "Widgets",
+  "font_family": "Noto Sans JP",
+  "root": {
+    "id": "page", "width": {"fixed": 400}, "height": {"fixed": 320},
+    "type": "frame", "fill": "#ffffff",
+    "children": [
+      { "id": "save", "x": 16, "y": 16, "width": {"fixed": 120}, "height": {"fixed": 40},
+        "type": "widget", "widget": "button", "text": "保存する",
+        "states": {
+          "hover": { "body": { "fill": "#1d4ed8" } },
+          "pressed": { "body": { "fill": "#1e40af" }, "label": { "color": "#dbeafe" } },
+          "disabled": { "body": { "fill": "#93c5fd" } } } },
+      { "id": "hug_button", "x": 152, "y": 16, "width": "hug", "height": {"fixed": 40},
+        "type": "widget", "widget": "button", "text": "キャンセル",
+        "padding": { "left": 16, "right": 16 },
+        "parts": { "body": { "fill": "#e5e7eb" }, "label": { "color": "#111827" } } },
+      { "id": "notify", "x": 16, "y": 80, "width": {"fixed": 44}, "height": {"fixed": 24},
+        "type": "widget", "widget": "switch", "checked": true,
+        "states": { "on": { "track": { "fill": "#2563eb" } } } },
+      { "id": "dark", "x": 76, "y": 80, "width": {"fixed": 44}, "height": {"fixed": 24},
+        "type": "widget", "widget": "switch",
+        "states": { "on": { "track": { "fill": "#2563eb" } } } },
+      { "id": "agree", "x": 16, "y": 124, "width": {"fixed": 20}, "height": {"fixed": 20},
+        "type": "widget", "widget": "checkbox", "checked": true,
+        "states": { "on": { "box": { "fill": "#2563eb", "border": { "width": 1.5, "color": "#2563eb" } } } } },
+      { "id": "agree2", "x": 52, "y": 124, "width": {"fixed": 20}, "height": {"fixed": 20},
+        "type": "widget", "widget": "checkbox" },
+      { "id": "user", "x": 16, "y": 164, "width": {"fixed": 240}, "height": {"fixed": 36},
+        "type": "widget", "widget": "text_input", "text": "ゲスト", "padding": { "left": 10, "right": 10 },
+        "states": { "focused": { "field": { "border": { "width": 1, "color": "#2563eb" } } } } },
+      { "id": "empty_input", "x": 16, "y": 212, "width": {"fixed": 240}, "height": {"fixed": 36},
+        "type": "widget", "widget": "text_input", "placeholder": "名前を入力", "padding": { "left": 10, "right": 10 } },
+      { "id": "volume", "x": 16, "y": 268, "width": {"fixed": 200}, "height": {"fixed": 24},
+        "type": "widget", "widget": "slider", "value": 30 }
+    ]
+  }
+}

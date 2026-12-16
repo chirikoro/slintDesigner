@@ -122,6 +122,7 @@ impl Validator {
                     self.issue(n, "折り返す文字は、幅を「内容に合わせる」以外にしてください");
                 }
             }
+            NodeKind::Widget(w) => self.widget(n, w),
             NodeKind::Image(i) => {
                 if i.src.is_empty() || i.src.starts_with('/') || i.src.contains('\\') {
                     self.issue(n, "画像は文書からの相対パス（/ 区切り）で指定してください");
@@ -145,6 +146,58 @@ impl Validator {
                 format!("{label}の「広げる」は、縦並び・横並びの中でだけ使えます"),
             ),
             Sizing::Hug | Sizing::Fill => {}
+        }
+    }
+
+    fn widget(&mut self, n: &Node, w: &Widget) {
+        let k = w.widget;
+        // 部品の中で使う要素の ID も、ほかの要素の ID と重ならないようにする
+        for suffix in k.element_suffixes() {
+            if !self.ids.insert(format!("{}-{suffix}", n.id.replace('_', "-"))) {
+                self.issue(n, format!("部品の中で使う ID「{}-{suffix}」が、ほかの要素の ID と重複しています", n.id));
+            }
+        }
+        for part in w.parts.keys() {
+            if !k.parts().contains(&part.as_str()) {
+                self.issue(n, format!("この部品に「{part}」という部位はありません"));
+            }
+        }
+        for (state, parts) in &w.states {
+            if !k.states().contains(&state.as_str()) {
+                self.issue(n, format!("この部品に「{state}」という状態はありません"));
+            }
+            for part in parts.keys() {
+                if !k.parts().contains(&part.as_str()) {
+                    self.issue(n, format!("この部品に「{part}」という部位はありません"));
+                }
+            }
+        }
+        let styles = k.parts().iter().map(|p| w.part(p)).chain(w.states.values().flat_map(|m| m.values().cloned()));
+        for st in styles {
+            let shape = Shape { fill: st.fill.clone(), corner_radius: st.corner_radius.unwrap_or(0.0), border: st.border, shadow: st.shadow };
+            self.shape(n, &shape);
+            if st.font_size.is_some_and(|f| !(f.is_finite() && f > 0.0)) {
+                self.issue(n, "文字サイズは 0 より大きくしてください");
+            }
+            if st.font_weight.is_some_and(|f| !(100..=900).contains(&f)) {
+                self.issue(n, "文字の太さは 100〜900 にしてください");
+            }
+            for (v, label) in [(st.size, "大きさ"), (st.stroke_width, "線の太さ")] {
+                if let Some(v) = v {
+                    self.non_negative(n, v, label);
+                }
+            }
+        }
+        let p = w.padding;
+        for (v, label) in [(p.top, "上余白"), (p.right, "右余白"), (p.bottom, "下余白"), (p.left, "左余白")] {
+            self.non_negative(n, v, label);
+        }
+        if k == WidgetKind::Slider {
+            if !(w.min.is_finite() && w.max.is_finite() && w.min < w.max) {
+                self.issue(n, "スライダーの最大は、最小より大きくしてください");
+            } else if !(w.min..=w.max).contains(&w.value) {
+                self.issue(n, "スライダーの値は、最小と最大の間にしてください");
+            }
         }
     }
 

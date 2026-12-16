@@ -4,6 +4,7 @@
 
 use crate::color::Color;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// 保存形式のバージョン。形式を変えたら上げる。
 pub const FORMAT_VERSION: u32 = 1;
@@ -68,6 +69,7 @@ impl Node {
         match &self.kind {
             NodeKind::Text(_) => true,
             NodeKind::Frame(f) => matches!(f.layout, Layout::Stack(_)),
+            NodeKind::Widget(w) => w.widget == WidgetKind::Button,
             NodeKind::Rect(_) | NodeKind::Image(_) => false,
         }
     }
@@ -92,6 +94,97 @@ pub enum NodeKind {
     Rect(Rect),
     Text(Text),
     Image(Image),
+    /// 同梱部品（ボタン、スイッチなど）。動作は固定で、決まった部位の見た目を状態ごとに変えられる。
+    Widget(Widget),
+}
+
+/// 同梱部品の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetKind {
+    Button,
+    Switch,
+    Checkbox,
+    TextInput,
+    Slider,
+}
+
+/// 同梱部品。部位の見た目（`parts`）は、省いた値を部品ごとの既定値で補う。
+/// 状態（`states`）には、通常との差分だけを持つ。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Widget {
+    pub widget: WidgetKind,
+    /// 部位名 → 通常の見た目
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts: BTreeMap<String, PartStyle>,
+    /// 状態名 → 部位名 → 通常との差分
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub states: BTreeMap<String, BTreeMap<String, PartStyle>>,
+    /// ボタンの文字、入力欄の最初の文字
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// 入力欄が空のときの案内文
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub placeholder: String,
+    /// スイッチ・チェックボックスの最初の値
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub checked: bool,
+    /// スライダーの範囲と最初の値
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub min: f32,
+    #[serde(default = "hundred", skip_serializing_if = "is_hundred")]
+    pub max: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub value: f32,
+    /// 最初から操作できるか
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub enabled: bool,
+    /// ボタン・入力欄の内側の余白
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub padding: Padding,
+}
+
+/// 部位の見た目。すべて省略でき、省いた値は通常の見た目（または部品の既定値）を使う。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct PartStyle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Paint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_radius: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border: Option<Border>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<Shadow>,
+    /// 文字やチェック印の色
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_weight: Option<u16>,
+    /// つまみの大きさ、溝の太さ
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f32>,
+    /// チェック印の線の太さ
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<f32>,
+}
+
+impl PartStyle {
+    /// `over` で指定された値を上書きした見た目。
+    pub fn merged(&self, over: &PartStyle) -> PartStyle {
+        PartStyle {
+            fill: over.fill.clone().or_else(|| self.fill.clone()),
+            corner_radius: over.corner_radius.or(self.corner_radius),
+            border: over.border.or(self.border),
+            shadow: over.shadow.or(self.shadow),
+            color: over.color.or(self.color),
+            font_size: over.font_size.or(self.font_size),
+            font_weight: over.font_weight.or(self.font_weight),
+            size: over.size.or(self.size),
+            stroke_width: over.stroke_width.or(self.stroke_width),
+        }
+    }
 }
 
 /// 四角形の見た目。フレームと四角形で共通。
@@ -278,6 +371,22 @@ pub enum ImageFit {
 
 fn default_weight() -> u16 {
     400
+}
+
+fn hundred() -> f32 {
+    100.0
+}
+
+fn is_hundred(v: &f32) -> bool {
+    *v == 100.0
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
 }
 
 fn one() -> f32 {

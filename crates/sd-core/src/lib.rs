@@ -9,6 +9,7 @@ pub mod model;
 pub mod slint;
 pub mod text;
 pub mod validate;
+pub mod widget;
 
 pub use color::Color;
 pub use editor::{EditError, Editor};

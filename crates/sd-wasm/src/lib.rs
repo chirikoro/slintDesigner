@@ -152,7 +152,7 @@ impl Editor {
     /// 書き出せない場合は、問題の一覧（改行区切り）をエラーにする。
     #[wasm_bindgen(js_name = toSlint)]
     pub fn to_slint(&self, asset_prefix: &str, font_imports: Vec<String>) -> Result<String, JsError> {
-        let opts = sd_core::SlintOptions { asset_prefix: asset_prefix.into(), font_imports, probe: false };
+        let opts = sd_core::SlintOptions { asset_prefix: asset_prefix.into(), font_imports, probe: false, preview_window: false };
         sd_core::to_slint(self.0.document(), &opts).map_err(|issues| {
             let list: Vec<String> = issues.iter().map(|i| i.to_string()).collect();
             JsError::new(&list.join("\n"))
@@ -183,4 +183,29 @@ impl Editor {
     pub fn to_json(&self) -> String {
         sd_core::to_json(self.0.document())
     }
+}
+
+/// 同梱部品の部位の見た目を、状態を重ねて求める（JSON）。`states` はカンマ区切りの状態名。
+/// 既定値の補完と状態の重ね方を、書き出しと同じ中核のコードで行うため。
+#[wasm_bindgen(js_name = widgetPart)]
+pub fn widget_part(node_json: &str, part: &str, states: &str) -> Result<String, JsError> {
+    let node: sd_core::Node = serde_json::from_str(node_json).map_err(js_err)?;
+    let sd_core::NodeKind::Widget(w) = &node.kind else {
+        return Err(JsError::new("同梱部品ではありません"));
+    };
+    let states: Vec<&str> = states.split(',').filter(|s| !s.is_empty()).collect();
+    Ok(serde_json::to_string(&w.part_in(&states, part)).expect("PartStyle は常に JSON にできる"))
+}
+
+/// チェック印の形（SVG の path と同じ書き方、24×24 の座標）。
+#[wasm_bindgen(js_name = checkPath)]
+pub fn check_path() -> String {
+    sd_core::slint::CHECK_PATH.to_string()
+}
+
+/// 新しく置く同梱部品の要素（JSON）。`kind` は button、switch、checkbox、text_input、slider。
+#[wasm_bindgen(js_name = newWidget)]
+pub fn new_widget(kind: &str, id: &str) -> Result<String, JsError> {
+    let kind: sd_core::WidgetKind = serde_json::from_value(serde_json::Value::String(kind.into())).map_err(js_err)?;
+    Ok(serde_json::to_string(&sd_core::Widget::new_node(kind, id.into())).expect("Node は常に JSON にできる"))
 }

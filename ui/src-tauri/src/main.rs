@@ -125,6 +125,7 @@ async fn export_slint(app: AppHandle, json: String, doc_path: Option<String>) ->
         asset_prefix: doc_dir.as_deref().map(|d| relative_dir(out_dir, d)).unwrap_or_default(),
         font_imports: FONTS.iter().map(|(name, _)| format!("fonts/{name}")).collect(),
         probe: false,
+        preview_window: false,
     };
     let source = sd_core::to_slint(&doc, &opts).map_err(issues_text)?;
     std::fs::write(&out, source).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -220,6 +221,7 @@ async fn preview(
         asset_prefix: String::new(),
         font_imports: fonts.iter().map(|p| p.display().to_string()).collect(),
         probe: false,
+        preview_window: true,
     };
     let source = match sd_core::to_slint(&doc, &opts) {
         Ok(s) => s,

@@ -75,7 +75,34 @@ export interface ImageNode extends Base {
   src: string;
   fit?: "fill" | "contain" | "cover";
 }
-export type Node = FrameNode | RectNode | TextNode | ImageNode;
+export type WidgetKind = "button" | "switch" | "checkbox" | "text_input" | "slider";
+/** 部位の見た目。省いた値は通常の見た目（または部品の既定値）を使う。 */
+export interface PartStyle {
+  fill?: Paint;
+  corner_radius?: number;
+  border?: Border;
+  shadow?: Shadow;
+  color?: Color;
+  font_size?: number;
+  font_weight?: number;
+  size?: number;
+  stroke_width?: number;
+}
+export interface WidgetNode extends Base {
+  type: "widget";
+  widget: WidgetKind;
+  parts?: Record<string, PartStyle>;
+  states?: Record<string, Record<string, PartStyle>>;
+  text?: string;
+  placeholder?: string;
+  checked?: boolean;
+  min?: number;
+  max?: number;
+  value?: number;
+  enabled?: boolean;
+  padding?: Padding;
+}
+export type Node = FrameNode | RectNode | TextNode | ImageNode | WidgetNode;
 
 export interface Doc {
   version: number;

@@ -2,6 +2,7 @@
 // 色のように操作中も見た目を更新したい値は、操作の間を1つの Undo 単位にまとめる。
 
 import type { Canvas } from "./canvas";
+import { widgets } from "./render/canvas.js";
 import { propsOf, type Store } from "./store";
 import {
   isFixed,
@@ -11,9 +12,46 @@ import {
   type Layout,
   type Node,
   type Paint,
+  type PartStyle,
   type Shape,
   type Sizing,
+  type WidgetNode,
 } from "./types";
+
+const PART_LABEL: Record<string, string> = {
+  body: "本体",
+  label: "文字",
+  track: "土台",
+  knob: "つまみ",
+  box: "箱",
+  check: "チェック印",
+  field: "枠",
+  text: "文字",
+  placeholder: "案内文",
+  fill: "塗られた部分",
+};
+const STATE_LABEL: Record<string, string> = {
+  normal: "通常",
+  on: "オン",
+  hover: "ホバー",
+  pressed: "押下",
+  focused: "入力中",
+  disabled: "無効",
+};
+const WIDGET_PARTS: Record<WidgetNode["widget"], string[]> = {
+  button: ["body", "label"],
+  switch: ["track", "knob"],
+  checkbox: ["box", "check"],
+  text_input: ["field", "text", "placeholder"],
+  slider: ["track", "fill", "knob"],
+};
+const WIDGET_STATES: Record<WidgetNode["widget"], string[]> = {
+  button: ["hover", "pressed", "disabled"],
+  slider: ["hover", "pressed", "disabled"],
+  switch: ["on", "hover", "pressed", "disabled"],
+  checkbox: ["on", "hover", "pressed", "disabled"],
+  text_input: ["focused", "disabled"],
+};
 
 type El = HTMLElement;
 
@@ -52,6 +90,12 @@ export class Inspector {
 
   render() {
     const n = this.store.primary;
+    if ((n?.id ?? null) !== this.shownId && widgets.previewState.size) {
+      // 別の要素を選んだら、部品の状態の確認表示をやめて通常の見た目に戻す
+      widgets.previewState.clear();
+      this.widgetState.clear();
+      this.canvas.render();
+    }
     this.shownId = n?.id ?? null;
     if (!n) {
       this.root.replaceChildren(
@@ -64,6 +108,7 @@ export class Inspector {
     if (n.type === "frame" || n.type === "rect") parts.push(this.shape(n));
     if (n.type === "text") parts.push(this.text(n));
     if (n.type === "image") parts.push(this.image(n));
+    if (n.type === "widget") parts.push(this.widgetValues(n), this.widgetLook(n));
     this.root.replaceChildren(...parts);
   }
 
@@ -152,7 +197,10 @@ export class Inspector {
   private general(n: Node) {
     const name = h("input", { type: "text", value: n.name ?? "", placeholder: n.id });
     name.addEventListener("change", () => this.apply(n, (c) => (c.name = name.value || undefined)));
-    const kind = { frame: "フレーム", rect: "四角形", text: "文字", image: "画像" }[n.type];
+    const kind =
+      n.type === "widget"
+        ? { button: "ボタン", switch: "スイッチ", checkbox: "チェックボックス", text_input: "1行入力欄", slider: "スライダー" }[n.widget]
+        : { frame: "フレーム", rect: "四角形", text: "文字", image: "画像" }[n.type];
     const rows = [this.row("名前", name), this.row("種類", h("span", { class: "muted" }, `${kind}（ID: ${n.id}）`))];
     if (this.store.parent(n.id)) {
       rows.push(
@@ -181,7 +229,8 @@ export class Inspector {
         ),
       );
     }
-    const canHug = n.type === "text" || (n.type === "frame" && layoutOf(n).mode === "stack");
+    const canHug =
+      n.type === "text" || (n.type === "frame" && layoutOf(n).mode === "stack") || (n.type === "widget" && n.widget === "button");
     for (const [axis, key, label] of [
       ["horizontal", "width", "幅"],
       ["vertical", "height", "高さ"],
@@ -422,6 +471,166 @@ export class Inspector {
         ], (v) => this.apply(n, (c) => (c.fit = v === "fill" ? undefined : v))),
       ),
     );
+  }
+
+  // --- 同梱部品 ---
+
+  /** 部品ごとに、プロパティパネルで編集中の状態。 */
+  private widgetState = new Map<string, string>();
+
+  private widgetValues(n: WidgetNode) {
+    const rows: El[] = [];
+    const text = (label: string, value: string, set: (c: WidgetNode, v: string) => void) => {
+      const input = h("input", { type: "text", value });
+      input.addEventListener("input", () => this.live(n, (c) => set(c, input.value)));
+      input.addEventListener("change", () => this.commit());
+      rows.push(this.row(label, input));
+    };
+    const padding = () => {
+      const p = n.padding ?? {};
+      rows.push(
+        this.row(
+          "内側の余白",
+          this.number(p.left ?? 0, (v) => this.apply(n, (c) => (c.padding = { ...c.padding, left: v })), { min: 0, suffix: "左" }),
+          this.number(p.right ?? 0, (v) => this.apply(n, (c) => (c.padding = { ...c.padding, right: v })), { min: 0, suffix: "右" }),
+        ),
+      );
+    };
+    switch (n.widget) {
+      case "button":
+        text("文字", n.text ?? "", (c, v) => (c.text = v));
+        padding();
+        break;
+      case "text_input":
+        text("最初の文字", n.text ?? "", (c, v) => (c.text = v || undefined));
+        text("案内文", n.placeholder ?? "", (c, v) => (c.placeholder = v || undefined));
+        padding();
+        break;
+      case "switch":
+      case "checkbox":
+        rows.push(this.row("", this.check("最初はオンにする", !!n.checked, (v) => this.apply(n, (c) => (c.checked = v || undefined)))));
+        break;
+      case "slider":
+        rows.push(
+          this.row(
+            "範囲",
+            this.number(n.min ?? 0, (v) => this.apply(n, (c) => (c.min = v)), { suffix: "最小" }),
+            this.number(n.max ?? 100, (v) => this.apply(n, (c) => (c.max = v)), { suffix: "最大" }),
+          ),
+          this.row("最初の値", this.number(n.value ?? 0, (v) => this.apply(n, (c) => (c.value = v)))),
+        );
+        break;
+    }
+    rows.push(
+      this.row("", this.check("最初から操作できる", n.enabled !== false, (v) => this.apply(n, (c) => (c.enabled = v ? undefined : false)))),
+    );
+    return this.section("部品の値", ...rows);
+  }
+
+  private widgetLook(n: WidgetNode) {
+    const state = this.widgetState.get(n.id) ?? "normal";
+    const states = ["normal", ...WIDGET_STATES[n.widget]];
+    const stateSelect = this.select(state, states.map((s) => [s, STATE_LABEL[s]] as [string, string]), (v) => {
+      this.widgetState.set(n.id, v);
+      if (v === "normal") widgets.previewState.delete(n.id);
+      else widgets.previewState.set(n.id, v);
+      this.canvas.render();
+      this.render();
+    });
+    const rows: El[] = [this.row("状態", stateSelect)];
+    if (state !== "normal") {
+      rows.push(h("p", { class: "hint" }, `「${STATE_LABEL[state]}」のときに、通常と変える値だけを指定します。キャンバスにはこの状態の見た目が表示されます。`));
+    }
+    for (const part of WIDGET_PARTS[n.widget]) rows.push(...this.partRows(n, state, part));
+    return this.section("部品の見た目", ...rows);
+  }
+
+  /** 部位の、今の状態での見た目（既定値と差分を重ねたもの）。 */
+  private effective(n: WidgetNode, state: string, part: string): PartStyle {
+    return JSON.parse(widgets.part(JSON.stringify(n), part, state === "normal" ? "" : state));
+  }
+
+  private setPart(n: WidgetNode, state: string, part: string, patch: Partial<PartStyle>, live = false) {
+    const change = (c: WidgetNode) => {
+      const target = state === "normal" ? (c.parts ??= {}) : ((c.states ??= {})[state] ??= {});
+      target[part] = { ...(target[part] ?? {}), ...patch };
+    };
+    if (live) this.live(n, change);
+    else this.apply(n, change);
+  }
+
+  private partRows(n: WidgetNode, state: string, part: string): El[] {
+    const st = this.effective(n, state, part);
+    const set = (patch: Partial<PartStyle>) => this.setPart(n, state, part, patch);
+    const liveColor = (key: "color" | "fill") => (col: string) => this.setPart(n, state, part, { [key]: col }, true);
+    const overridden = state !== "normal" && !!n.states?.[state]?.[part];
+    const title = h("div", { class: "part-title" }, PART_LABEL[part]);
+    if (overridden) {
+      const reset = h("button", { class: "link", title: "この部位の、この状態での変更を消して通常に戻す" }, "変更を消す");
+      reset.addEventListener("click", () => this.apply(n, (c) => delete c.states?.[state]?.[part]));
+      title.append(reset);
+    }
+    const rows: El[] = [title];
+    const textLike = (n.widget === "button" && part === "label") || (n.widget === "text_input" && part === "text");
+    if (textLike) {
+      rows.push(
+        this.row("色", this.color(st.color ?? "#000000", liveColor("color"), () => this.commit())),
+        this.row(
+          "文字",
+          this.number(st.font_size ?? 14, (v) => set({ font_size: v }), { min: 1 }),
+          this.select(String(st.font_weight ?? 400), [
+            ["400", "標準"],
+            ["700", "太字"],
+          ], (v) => set({ font_weight: Number(v) })),
+        ),
+      );
+      return rows;
+    }
+    if (part === "placeholder") {
+      rows.push(this.row("色", this.color(st.color ?? "#9ca3af", liveColor("color"), () => this.commit())));
+      return rows;
+    }
+    if (part === "check") {
+      rows.push(
+        this.row("色", this.color(st.color ?? "#ffffff", liveColor("color"), () => this.commit())),
+        this.row("線の太さ", this.number(st.stroke_width ?? 2, (v) => set({ stroke_width: v }), { min: 0, step: 0.5 })),
+      );
+      return rows;
+    }
+    // 四角形の部位
+    const fill = typeof st.fill === "string" ? st.fill : "#00000000";
+    rows.push(this.row("塗り", this.color(fill, liveColor("fill"), () => this.commit())));
+    rows.push(this.row("角丸", this.number(st.corner_radius ?? 0, (v) => set({ corner_radius: v }), { min: 0 })));
+    if (part === "knob" || (n.widget === "slider" && part === "track")) {
+      rows.push(this.row(part === "knob" ? "大きさ" : "太さ", this.number(st.size ?? 0, (v) => set({ size: v }), { min: 0 })));
+    }
+    const b = st.border && st.border.width > 0 ? st.border : null;
+    rows.push(this.row("", this.check("枠線", !!b, (v) => set({ border: v ? { width: 1, color: "#9ca3af" } : { width: 0, color: "#00000000" } }))));
+    if (b) {
+      rows.push(
+        this.row(
+          "枠線",
+          this.number(b.width, (v) => set({ border: { ...b, width: v } }), { min: 0, step: 0.5 }),
+          this.color(b.color, (col) => this.setPart(n, state, part, { border: { ...b, color: col } }, true), () => this.commit()),
+        ),
+      );
+    }
+    const sh = st.shadow && splitColor(st.shadow.color).alpha > 0 ? st.shadow : null;
+    rows.push(
+      this.row("", this.check("影", !!sh, (v) => set({ shadow: v ? { x: 0, y: 1, blur: 3, color: "#00000040" } : { x: 0, y: 0, blur: 0, color: "#00000000" } }))),
+    );
+    if (sh) {
+      rows.push(
+        this.row(
+          "影",
+          this.number(sh.x ?? 0, (v) => set({ shadow: { ...sh, x: v } }), { suffix: "X" }),
+          this.number(sh.y ?? 0, (v) => set({ shadow: { ...sh, y: v } }), { suffix: "Y" }),
+          this.number(sh.blur ?? 0, (v) => set({ shadow: { ...sh, blur: v } }), { min: 0, suffix: "ぼかし" }),
+        ),
+        this.row("影の色", this.color(sh.color, (col) => this.setPart(n, state, part, { shadow: { ...sh, color: col } }, true), () => this.commit())),
+      );
+    }
+    return rows;
   }
 }
 

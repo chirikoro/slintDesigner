@@ -37,22 +37,50 @@ impl Browser {
     }
 
     /// 比較用のページを開き、画面写真を撮って、#sd-result の中身（JSON）を返す。
-    pub fn capture(self, url: &str, w: u32, h: u32, shot: &Path, work: &Workspace) -> Result<String, String> {
+    pub fn capture(
+        self,
+        url: &str,
+        w: u32,
+        h: u32,
+        shot: &Path,
+        work: &Workspace,
+    ) -> Result<String, String> {
         match self {
             Self::Chrome => {
-                chrome_output(work, url, w, h, &["--virtual-time-budget=10000".into(), format!("--screenshot={}", shot.display())])?;
-                let dom = chrome_output(work, url, w, h, &["--virtual-time-budget=10000".into(), "--dump-dom".into()])?;
+                chrome_output(
+                    work,
+                    url,
+                    w,
+                    h,
+                    &[
+                        "--virtual-time-budget=10000".into(),
+                        format!("--screenshot={}", shot.display()),
+                    ],
+                )?;
+                let dom = chrome_output(
+                    work,
+                    url,
+                    w,
+                    h,
+                    &["--virtual-time-budget=10000".into(), "--dump-dom".into()],
+                )?;
                 if let Some(i) = dom.find(r#"id="sd-error""#) {
                     let tail = &dom[i..];
-                    return Err(format!("Web 側の描画が失敗しました: {}", &tail[..tail.len().min(800)]));
+                    return Err(format!(
+                        "Web 側の描画が失敗しました: {}",
+                        &tail[..tail.len().min(800)]
+                    ));
                 }
-                let start = dom
-                    .find(r#"id="sd-result""#)
-                    .ok_or("Web 側の計測結果がありません（render.js が失敗した可能性があります）")?;
+                let start = dom.find(r#"id="sd-result""#).ok_or(
+                    "Web 側の計測結果がありません（render.js が失敗した可能性があります）",
+                )?;
                 let body = &dom[start..];
                 let body = &body[body.find('>').unwrap() + 1..];
                 let body = &body[..body.find("</pre>").ok_or("計測結果の終わりがありません")?];
-                Ok(body.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+                Ok(body
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&amp;", "&"))
             }
             Self::WebKit => {
                 let output = webkit_command(work, "capture", url, w, h)
@@ -60,7 +88,10 @@ impl Browser {
                     .output()
                     .map_err(|e| format!("node を起動できません: {e}"))?;
                 if !output.status.success() {
-                    return Err(format!("WebKit での描画が失敗しました: {}", String::from_utf8_lossy(&output.stderr)));
+                    return Err(format!(
+                        "WebKit での描画が失敗しました: {}",
+                        String::from_utf8_lossy(&output.stderr)
+                    ));
                 }
                 Ok(String::from_utf8_lossy(&output.stdout).into_owned())
             }
@@ -98,8 +129,9 @@ pub struct Workspace {
 }
 
 pub(crate) fn chrome_path() -> String {
-    std::env::var("CHROME")
-        .unwrap_or_else(|_| "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".to_string())
+    std::env::var("CHROME").unwrap_or_else(|_| {
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".to_string()
+    })
 }
 
 fn chrome_command(work: &Workspace, w: u32, h: u32) -> Command {
@@ -116,23 +148,37 @@ fn chrome_command(work: &Workspace, w: u32, h: u32) -> Command {
     c
 }
 
-fn chrome_output(work: &Workspace, url: &str, w: u32, h: u32, extra: &[String]) -> Result<String, String> {
+fn chrome_output(
+    work: &Workspace,
+    url: &str,
+    w: u32,
+    h: u32,
+    extra: &[String],
+) -> Result<String, String> {
     let output = chrome_command(work, w, h)
         .arg("--disable-gpu")
         .args(extra)
         .arg(url)
         .output()
-        .map_err(|e| format!("Chrome を起動できません（環境変数 CHROME で場所を指定できます）: {e}"))?;
+        .map_err(|e| {
+            format!("Chrome を起動できません（環境変数 CHROME で場所を指定できます）: {e}")
+        })?;
     if !output.status.success() {
-        return Err(format!("Chrome が失敗しました: {}", String::from_utf8_lossy(&output.stderr)));
+        return Err(format!(
+            "Chrome が失敗しました: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn webkit_command(work: &Workspace, mode: &str, url: &str, w: u32, h: u32) -> Command {
     let mut c = Command::new("node");
-    c.current_dir(&work.web_dir)
-        .arg("webkit-run.mjs")
-        .args([mode, url, &w.to_string(), &h.to_string()]);
+    c.current_dir(&work.web_dir).arg("webkit-run.mjs").args([
+        mode,
+        url,
+        &w.to_string(),
+        &h.to_string(),
+    ]);
     c
 }

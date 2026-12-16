@@ -3,7 +3,7 @@
 import type { Store } from "./store";
 import { children, layoutOf, type Node } from "./types";
 
-const ICON: Record<Node["type"], string> = { frame: "▢", rect: "■", text: "T", image: "▨" };
+const ICON: Record<Node["type"], string> = { frame: "▢", rect: "■", text: "T", image: "▨", widget: "◉" };
 
 export class Layers {
   private list: HTMLElement;

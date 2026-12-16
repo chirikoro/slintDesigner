@@ -85,3 +85,7 @@ input[type="color"] { width: 32px; height: 26px; padding: 2px; border: 1px solid
 }
 #toast.error { background: #b91c1c; }
 #toast.info { background: #1f2937; }
+select.menu { height: 26px; }
+.part-title { display: flex; justify-content: space-between; align-items: center; margin: 10px 0 2px; font-weight: 600; }
+button.link { height: auto; padding: 0; border: 0; background: none; color: var(--accent); font-size: 11px; }
+.hint { margin: 4px 0 6px; color: var(--muted); font-size: 11px; }

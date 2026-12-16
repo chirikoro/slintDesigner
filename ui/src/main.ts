@@ -1,7 +1,7 @@
 // エディタの起動と、ツールバー・キーボード操作・要素の追加。
 
-import init, { Editor, TextLayouter } from "./wasm/sd_wasm.js";
-import { assets, registerFonts } from "./render/canvas.js";
+import init, { Editor, TextLayouter, checkPath, newWidget, widgetPart } from "./wasm/sd_wasm.js";
+import { assets, registerFonts, widgets } from "./render/canvas.js";
 import regularUrl from "../../fonts/NotoSansJP-Regular.ttf?url";
 import boldUrl from "../../fonts/NotoSansJP-Bold.ttf?url";
 import { Canvas } from "./canvas";
@@ -9,7 +9,7 @@ import { Inspector } from "./inspector";
 import { Layers } from "./layers";
 import { platform } from "./platform";
 import { Store } from "./store";
-import type { Node } from "./types";
+import type { Node, WidgetKind } from "./types";
 
 const FAMILY = "Noto Sans JP";
 
@@ -45,6 +45,8 @@ async function loadFonts() {
 
 async function start() {
   await init();
+  widgets.part = widgetPart;
+  widgets.checkPath = checkPath();
   await loadFonts();
   const layouter = new TextLayouter();
   await registerFonts(layouter, [regularUrl, boldUrl]);
@@ -106,7 +108,14 @@ async function start() {
         const problems = await platform.preview(store.editor.toJson(), store.path);
         if (problems.length) toast(problems.join("\n"));
       }),
-    add: (type: Node["type"]) => guard(() => addNode(type)),
+    add: (type: Exclude<Node["type"], "widget">) => guard(() => addNode(type)),
+    addWidget: (kind: WidgetKind) => {
+      const { parent, index } = insertTarget();
+      const id = store.editor.newId(kind.replace("_", "-"));
+      const node = JSON.parse(newWidget(kind, id));
+      Object.assign(node, offsetIn(parent));
+      if (store.edit((ed) => ed.insert(parent.id, index, JSON.stringify(node)))) store.select([id]);
+    },
     undo: () => store.undo(),
     redo: () => store.redo(),
     remove: () => {
@@ -121,13 +130,22 @@ async function start() {
   };
 
   /** 選択中のフレームの中（なければ選択中の要素の隣、それもなければページ）に要素を足す。 */
-  async function addNode(type: Node["type"]) {
+  function insertTarget() {
     const sel = store.primary;
     const parent = sel?.type === "frame" ? sel : sel ? store.parent(sel.id)! : store.doc.root;
     const index = sel && sel.type !== "frame" ? store.editor.indexOf(sel.id)! + 1 : 1e9;
-    const id = store.editor.newId(type);
+    return { parent, index };
+  }
+
+  function offsetIn(parent: Node) {
     const offset = 24 + ((parent.type === "frame" ? parent.children.length : 0) % 6) * 16;
-    const base = { id, x: offset, y: offset };
+    return { x: offset, y: offset };
+  }
+
+  async function addNode(type: Exclude<Node["type"], "widget">) {
+    const { parent, index } = insertTarget();
+    const id = store.editor.newId(type);
+    const base = { id, ...offsetIn(parent) };
     let node: object;
     switch (type) {
       case "frame":
@@ -176,10 +194,31 @@ async function start() {
       ["text", "文字", () => actions.add("text")],
       ["image", "画像", () => actions.add("image")],
     ),
+    widgetMenu(),
     group(["undo", "元に戻す", actions.undo, "⌘Z"], ["redo", "やり直す", actions.redo, "⇧⌘Z"]),
     title,
     group(["preview", "Slint で確認", actions.preview, "本物の Slint で表示する ⌘P"]),
   );
+
+  function widgetMenu() {
+    const sel = document.createElement("select");
+    sel.className = "menu";
+    sel.title = "動作の決まった部品を置く";
+    const options: [string, string][] = [
+      ["", "部品を置く…"],
+      ["button", "ボタン"],
+      ["switch", "スイッチ"],
+      ["checkbox", "チェックボックス"],
+      ["text_input", "1行入力欄"],
+      ["slider", "スライダー"],
+    ];
+    for (const [v, label] of options) sel.append(new Option(label, v));
+    sel.addEventListener("change", () => {
+      if (sel.value) actions.addWidget(sel.value as WidgetKind);
+      sel.value = "";
+    });
+    return sel;
+  }
 
   function updateToolbar() {
     buttons.undo.disabled = !store.editor.canUndo();

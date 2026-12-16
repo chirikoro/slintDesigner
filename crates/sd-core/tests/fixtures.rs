@@ -21,7 +21,8 @@ fn all_fixtures_generate_slint() {
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let out = sd_core::to_slint(&doc, &sd_core::SlintOptions::default())
             .unwrap_or_else(|issues| panic!("{}: {issues:?}", path.display()));
-        assert!(out.contains(&format!("export component {} inherits Window", doc.name)));
+        assert!(out.contains(&format!("export component {} inherits Rectangle", doc.name)));
+        assert!(!out.contains("inherits Window"), "組み込み用のファイルに Window を含めない");
     }
 }
 

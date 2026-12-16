@@ -15,7 +15,7 @@ mod browser;
 mod compare;
 mod server;
 
-use slint_interpreter::{ComponentHandle, Compiler, DiagnosticLevel};
+use slint_interpreter::{Compiler, ComponentHandle, DiagnosticLevel};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -39,7 +39,11 @@ fn main() -> ExitCode {
             for f in files {
                 ok &= check(Path::new(f)).is_ok();
             }
-            if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+            if ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
         Some((cmd, [file])) if cmd == "show" => match show(Path::new(file)) {
             Ok(()) => ExitCode::SUCCESS,
@@ -59,7 +63,10 @@ fn main() -> ExitCode {
             }
         }
         Some((cmd, rest)) if cmd == "bench" && rest.len() <= 1 => {
-            let dir = rest.first().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("poc"));
+            let dir = rest
+                .first()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("poc"));
             match bench::run(&dir, browser) {
                 Ok(true) => ExitCode::SUCCESS,
                 Ok(false) => ExitCode::FAILURE,
@@ -116,17 +123,33 @@ pub fn generate(design: &Path, probe: bool) -> Result<Generated, String> {
     font_imports.sort();
 
     // out/ から見たデザインのフォルダ。画像パスはデザインからの相対なので、これを前に付ける。
-    let opts = sd_core::SlintOptions { asset_prefix: format!("../{dir_name}/"), font_imports, probe };
+    let opts = sd_core::SlintOptions {
+        asset_prefix: format!("../{dir_name}/"),
+        font_imports,
+        probe,
+        preview_window: true,
+    };
     let source = sd_core::to_slint(&doc, &opts).map_err(|issues| {
         let list: Vec<String> = issues.iter().map(|i| format!("  - {i}")).collect();
         format!("{}: 検証エラー\n{}", design.display(), list.join("\n"))
     })?;
 
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
-    let stem = design.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let stem = design
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     let out = out_dir.join(format!("{stem}.slint"));
     std::fs::write(&out, &source).map_err(|e| e.to_string())?;
-    Ok(Generated { doc, out, out_dir, source, json, stem })
+    Ok(Generated {
+        doc,
+        out,
+        out_dir,
+        source,
+        json,
+        stem,
+    })
 }
 
 /// エディションはエンジニア側のビルド設定で決まり、`.slint` には書けない。
@@ -172,37 +195,66 @@ pub fn error_text(result: &slint_interpreter::CompilationResult) -> String {
 
 fn check(design: &Path) -> Result<(), ()> {
     let g = generate(design, false).map_err(|e| eprintln!("NG  {e}"))?;
+    // エンジニアが使う形: 書き出したファイル（Window を含まない）を、アプリの Window から import する。
+    // 確認用のウィンドウを除き、中身のコンポーネントを export に戻せば、書き出す内容と同じになる。
+    let inner = format!("component {} inherits Rectangle", g.doc.name);
+    let export_source = g
+        .source
+        .split("\n// 確認用:")
+        .next()
+        .unwrap_or_default()
+        .replacen(&inner, &format!("export {inner}"), 1);
+    let export_path = g.out_dir.join(format!("{}.export.slint", g.stem));
+    let app_path = g.out_dir.join(format!("{}.app.slint", g.stem));
+    let app_source = format!(
+        "import {{ {name} }} from \"{file}\";\nexport component App inherits Window {{\n    {name} {{ }}\n}}\n",
+        name = g.doc.name,
+        file = export_path.file_name().unwrap().to_string_lossy()
+    );
+    if let Err(e) = std::fs::write(&export_path, &export_source) {
+        eprintln!("NG  {}: {e}", export_path.display());
+        return Err(());
+    }
     let mut ok = true;
-    for edition in EDITIONS {
-        let result = compile(&g.out, g.source.clone(), edition);
-        let mut errors = 0;
-        let mut warnings = 0;
-        let mut lines = Vec::new();
-        for d in result.diagnostics().filter(|d| !is_edition_notice(d.message())) {
-            let label = match d.level() {
-                DiagnosticLevel::Error => {
-                    errors += 1;
-                    "エラー"
-                }
-                _ => {
-                    warnings += 1;
-                    "警告"
-                }
-            };
-            let (line, col) = d.line_column();
-            lines.push(format!("    {label} {line}:{col} {}", d.message()));
+    let forms = [
+        ("単体表示", &g.out, &g.source),
+        ("アプリに組み込み", &app_path, &app_source),
+    ];
+    for (form, path, source) in forms {
+        for edition in EDITIONS {
+            let result = compile(path, source.clone(), edition);
+            let mut errors = 0;
+            let mut warnings = 0;
+            let mut lines = Vec::new();
+            for d in result
+                .diagnostics()
+                .filter(|d| !is_edition_notice(d.message()))
+            {
+                let label = match d.level() {
+                    DiagnosticLevel::Error => {
+                        errors += 1;
+                        "エラー"
+                    }
+                    _ => {
+                        warnings += 1;
+                        "警告"
+                    }
+                };
+                let (line, col) = d.line_column();
+                lines.push(format!("    {label} {line}:{col} {}", d.message()));
+            }
+            let status = if result.has_errors() { "NG" } else { "OK" };
+            println!(
+                "{status}  {}（{form}、{}）-> {}（エラー {errors}、警告 {warnings}）",
+                design.display(),
+                edition_label(edition),
+                path.display()
+            );
+            for l in lines {
+                println!("{l}");
+            }
+            ok &= !result.has_errors();
         }
-        let status = if result.has_errors() { "NG" } else { "OK" };
-        println!(
-            "{status}  {}（{}）-> {}（エラー {errors}、警告 {warnings}）",
-            design.display(),
-            edition_label(edition),
-            g.out.display()
-        );
-        for l in lines {
-            println!("{l}");
-        }
-        ok &= !result.has_errors();
     }
     if ok { Ok(()) } else { Err(()) }
 }
@@ -211,10 +263,14 @@ fn show(design: &Path) -> Result<(), String> {
     let g = generate(design, false)?;
     let result = compile(&g.out, g.source, Some((1, 19)));
     if result.has_errors() {
-        return Err(format!("{}: コンパイルできません\n{}", g.out.display(), error_text(&result)));
+        return Err(format!(
+            "{}: コンパイルできません\n{}",
+            g.out.display(),
+            error_text(&result)
+        ));
     }
     let def = result
-        .component(&g.doc.name)
+        .component(&format!("{}PreviewWindow", g.doc.name))
         .ok_or_else(|| format!("{} が見つかりません", g.doc.name))?;
     let instance = def.create().map_err(|e| e.to_string())?;
     instance.run().map_err(|e| e.to_string())

@@ -4,6 +4,7 @@
 
 use crate::model::*;
 use crate::validate::{Issue, Parent, validate};
+use crate::widget;
 use std::fmt::Write as _;
 
 #[derive(Debug, Clone, Default)]
@@ -14,6 +15,9 @@ pub struct SlintOptions {
     pub font_imports: Vec<String>,
     /// 技術検証用。各要素の画面上の位置と大きさを `sdp-<ID>-x/y/w/h` として公開する。
     pub probe: bool,
+    /// 単体で表示する（プレビュー・比較）ため、コンポーネントを包む Window を末尾に足す。
+    /// アプリに組み込むファイルには付けない（アプリ側の Window から import して使うため）。
+    pub preview_window: bool,
 }
 
 /// 文書を `.slint` に変換する。検証に失敗したら問題の一覧を返す。
@@ -26,7 +30,7 @@ pub fn to_slint(doc: &Document, opts: &SlintOptions) -> Result<String, Vec<Issue
         unreachable!("validate が最上位をフレームに限っている");
     };
 
-    let mut w = Writer { out: String::new(), depth: 0, opts };
+    let mut w = Writer { out: String::new(), depth: 0, opts, family: doc.font_family.as_deref() };
     w.line("// slintDesigner が生成したファイルです。手で編集しないでください。");
     w.line(&format!("// format-version: {}", doc.version));
     for font in &opts.font_imports {
@@ -34,38 +38,60 @@ pub fn to_slint(doc: &Document, opts: &SlintOptions) -> Result<String, Vec<Issue
     }
     w.line("");
 
-    w.open(&format!("export component {} inherits Window", doc.name));
+    // アプリの画面に部品として組み込めるよう、Window ではなく Rectangle を継承する。
+    // Window 専用の default-font-family は使えないので、フォントは文字ごとに指定する。
+    // 単体で表示するときは、Window を継承しないコンポーネントを export できない（Slint の制約）。
+    let export = if opts.preview_window { "" } else { "export " };
+    w.open(&format!("{export}component {} inherits Rectangle", doc.name));
     for axis in [Axis::Horizontal, Axis::Vertical] {
         if let Sizing::Fixed(v) = doc.root.sizing(axis) {
             w.prop(size_prop(axis), &px(v));
         }
     }
-    if let Some(family) = &doc.font_family {
-        w.prop("default-font-family", &string_lit(family));
+    w.shape(&root.shape);
+    if root.clip {
+        w.prop("clip", "true");
     }
-    if let Some(fill) = &root.shape.fill {
-        w.prop("background", &paint(fill));
-    }
+    let mut ids = Vec::new();
     if opts.probe {
-        let mut ids = Vec::new();
         collect_ids(&root.children, &mut ids);
-        for id in ids {
-            for (key, expr) in
-                [("x", "absolute-position.x"), ("y", "absolute-position.y"), ("w", "width"), ("h", "height")]
-            {
+        for id in &ids {
+            for (key, expr) in PROBES {
                 w.line(&format!("out property <length> sdp-{id}-{key}: {id}.{expr};"));
             }
         }
     }
     w.frame_body(root);
     w.close();
+
+    if opts.preview_window {
+        w.line("");
+        w.line("// 確認用: 単体で表示するためのウィンドウ。アプリに組み込むときは使わない。");
+        w.open(&format!("export component {}PreviewWindow inherits Window", doc.name));
+        for axis in [Axis::Horizontal, Axis::Vertical] {
+            if let Sizing::Fixed(v) = doc.root.sizing(axis) {
+                w.prop(size_prop(axis), &px(v));
+            }
+        }
+        for id in &ids {
+            for (key, _) in PROBES {
+                w.line(&format!("out property <length> sdp-{id}-{key}: inner.sdp-{id}-{key};"));
+            }
+        }
+        w.line(&format!("inner := {} {{ }}", doc.name));
+        w.close();
+    }
     Ok(w.out)
 }
+
+const PROBES: [(&str, &str); 4] =
+    [("x", "absolute-position.x"), ("y", "absolute-position.y"), ("w", "width"), ("h", "height")];
 
 struct Writer<'a> {
     out: String,
     depth: usize,
     opts: &'a SlintOptions,
+    family: Option<&'a str>,
 }
 
 impl Writer<'_> {
@@ -138,7 +164,7 @@ impl Writer<'_> {
 
     fn node(&mut self, n: &Node, parent: Parent) {
         let element = match n.kind {
-            NodeKind::Frame(_) | NodeKind::Rect(_) => "Rectangle",
+            NodeKind::Frame(_) | NodeKind::Rect(_) | NodeKind::Widget(_) => "Rectangle",
             NodeKind::Text(_) => "Text",
             NodeKind::Image(_) => "Image",
         };
@@ -159,6 +185,9 @@ impl Writer<'_> {
             NodeKind::Rect(r) => self.shape(&r.shape),
             NodeKind::Text(t) => {
                 self.prop("text", &string_lit(&t.text));
+                if let Some(family) = self.family {
+                    self.prop("font-family", &string_lit(family));
+                }
                 self.prop("font-size", &px(t.font_size));
                 if t.font_weight != 400 {
                     self.prop("font-weight", &t.font_weight.to_string());
@@ -173,6 +202,7 @@ impl Writer<'_> {
                     TextAlign::Right => self.prop("horizontal-alignment", "right"),
                 }
             }
+            NodeKind::Widget(w) => self.widget(n, w),
             NodeKind::Image(i) => {
                 let path = format!("{}{}", self.opts.asset_prefix, i.src);
                 self.prop("source", &format!("@image-url({})", string_lit(&path)));
@@ -220,6 +250,177 @@ impl Writer<'_> {
         }
     }
 
+    fn font_family(&mut self) {
+        if let Some(family) = self.family {
+            self.prop("font-family", &string_lit(family));
+        }
+    }
+
+    fn props(&mut self, props: &[(&'static str, String)]) {
+        for (p, v) in props {
+            self.prop(p, v);
+        }
+    }
+
+    /// 同梱部品。部品そのものの要素（Rectangle）の中に、部位の要素と操作を受ける要素を置く。
+    fn widget(&mut self, n: &Node, w: &Widget) {
+        let id = n.id.as_str();
+        let k = w.widget;
+        let normal = |part: &str| part_props(k, part, &w.part(part));
+        for part in k.parts() {
+            if k.element(part).is_none() {
+                self.props(&normal(part));
+            }
+        }
+        self.line(&format!("property <bool> enabled: {};", w.enabled));
+        let touch = |w: &mut Self, handler: &str| {
+            w.open(&format!("{id}-ta := TouchArea"));
+            w.prop("enabled", &format!("{id}.enabled"));
+            w.line(handler);
+            w.close();
+        };
+        match k {
+            WidgetKind::Button => {
+                self.line("callback clicked();");
+                touch(self, &format!("clicked => {{ {id}.clicked(); }}"));
+                self.open("HorizontalLayout");
+                self.padding(w.padding);
+                self.prop("alignment", "center");
+                self.open(&format!("{id}-label := Text"));
+                self.prop("text", &string_lit(&w.text));
+                self.font_family();
+                self.prop("vertical-alignment", "center");
+                self.props(&normal("label"));
+                self.close();
+                self.close();
+            }
+            WidgetKind::Switch | WidgetKind::Checkbox => {
+                self.line(&format!("property <bool> checked: {};", w.checked));
+                touch(self, &format!("clicked => {{ {id}.checked = !{id}.checked; }}"));
+                if k == WidgetKind::Switch {
+                    self.open(&format!("{id}-knob := Rectangle"));
+                    self.prop("y", &format!("({id}.height - self.height) / 2"));
+                    self.prop("x", &format!("{id}.checked ? {id}.width - self.width - self.y : self.y"));
+                    self.props(&normal("knob"));
+                    self.line("animate x { duration: 120ms; easing: ease-out; }");
+                } else {
+                    self.open(&format!("{id}-check := Path"));
+                    self.prop("viewbox-width", "24");
+                    self.prop("viewbox-height", "24");
+                    self.prop("commands", &string_lit(CHECK_PATH));
+                    self.prop("stroke-line-cap", "round");
+                    self.prop("visible", &format!("{id}.checked"));
+                    self.props(&normal("check"));
+                }
+                self.close();
+            }
+            WidgetKind::TextInput => {
+                self.line(&format!("property <string> text: {};", string_lit(&w.text)));
+                let (l, r) = (w.padding.left, w.padding.right);
+                let text = w.part("text");
+                let font_size = px(text.font_size.unwrap_or(14.0));
+                self.open(&format!("{id}-placeholder := Text"));
+                self.prop("x", &px(l));
+                self.prop("width", &format!("{id}.width - {}", px(l + r)));
+                self.prop("height", "100%");
+                self.prop("vertical-alignment", "center");
+                if !w.placeholder.is_empty() {
+                    self.prop("text", &string_lit(&w.placeholder));
+                }
+                self.font_family();
+                self.prop("font-size", &font_size);
+                self.prop("visible", &format!("{id}.text == \"\""));
+                self.props(&normal("placeholder"));
+                self.close();
+                self.open(&format!("{id}-input := TextInput"));
+                self.prop("x", &px(l));
+                self.prop("width", &format!("{id}.width - {}", px(l + r)));
+                self.prop("height", "100%");
+                self.prop("vertical-alignment", "center");
+                self.prop("enabled", &format!("{id}.enabled"));
+                self.line(&format!("text <=> {id}.text;"));
+                self.font_family();
+                self.props(&normal("text"));
+                self.close();
+            }
+            WidgetKind::Slider => {
+                self.line(&format!("property <float> value: {};", num(w.value)));
+                self.line(&format!("property <float> minimum: {};", num(w.min)));
+                self.line(&format!("property <float> maximum: {};", num(w.max)));
+                self.open(&format!("{id}-track := Rectangle"));
+                self.prop("width", "100%");
+                self.prop("y", &format!("({id}.height - self.height) / 2"));
+                self.props(&normal("track"));
+                self.close();
+                self.open(&format!("{id}-fill := Rectangle"));
+                self.prop("x", "0");
+                self.prop("y", &format!("{id}-track.y"));
+                self.prop("height", &format!("{id}-track.height"));
+                self.prop("width", &format!("{id}-knob.x + {id}-knob.width / 2"));
+                self.props(&normal("fill"));
+                self.close();
+                self.open(&format!("{id}-knob := Rectangle"));
+                self.prop("y", &format!("({id}.height - self.height) / 2"));
+                self.prop(
+                    "x",
+                    &format!(
+                        "({id}.width - self.width) * ({id}.value - {id}.minimum) / max(0.0001, {id}.maximum - {id}.minimum)"
+                    ),
+                );
+                self.props(&normal("knob"));
+                self.close();
+                let set = format!(
+                    "{id}.value = max({id}.minimum, min({id}.maximum, {id}.minimum + (self.mouse-x - {id}-knob.width / 2) / max(1px, {id}.width - {id}-knob.width) * ({id}.maximum - {id}.minimum)));"
+                );
+                self.open(&format!("{id}-ta := TouchArea"));
+                self.prop("enabled", &format!("{id}.enabled"));
+                self.line(&format!("pointer-event(event) => {{ if event.kind == PointerEventKind.down {{ {set} }} }}"));
+                self.line(&format!("moved => {{ if self.pressed {{ {set} }} }}"));
+                self.close();
+            }
+        }
+
+        // 状態: 通常と違う値だけを書く
+        let mut blocks = Vec::new();
+        for (name, conds, states) in widget::combinations(k) {
+            let mut lines = Vec::new();
+            for part in k.parts() {
+                let base = normal(part);
+                let prefix = k.element(part).map(|s| format!("{id}-{s}.")).unwrap_or_default();
+                for (p, v) in part_props(k, part, &w.part_in(&states, part)) {
+                    if base.iter().find(|(q, _)| *q == p).map(|(_, b)| b) != Some(&v) {
+                        lines.push(format!("{prefix}{p}: {v};"));
+                    }
+                }
+            }
+            if !lines.is_empty() {
+                let cond: Vec<String> = conds.iter().map(|c| c.expr(id)).collect();
+                blocks.push((name, cond.join(" && "), lines));
+            }
+        }
+        if !blocks.is_empty() {
+            self.line("states [");
+            self.depth += 1;
+            for (name, cond, lines) in blocks {
+                self.open(&format!("{name} when {cond} :"));
+                for l in lines {
+                    self.line(&l);
+                }
+                self.close();
+            }
+            self.depth -= 1;
+            self.line("]");
+        }
+    }
+
+    fn padding(&mut self, p: Padding) {
+        for (side, v) in [("top", p.top), ("right", p.right), ("bottom", p.bottom), ("left", p.left)] {
+            if v != 0.0 {
+                self.prop(&format!("padding-{side}"), &px(v));
+            }
+        }
+    }
+
     fn shape(&mut self, shape: &Shape) {
         if let Some(fill) = &shape.fill {
             self.prop("background", &paint(fill));
@@ -263,6 +464,67 @@ fn stretch_prop(axis: Axis) -> &'static str {
 
 fn preferred(axis: Axis) -> String {
     format!("self.preferred-{}", size_prop(axis))
+}
+
+/// チェック印の形（24×24 の座標）。Web 側の描画も同じ形を使う。
+pub const CHECK_PATH: &str = "M 6 12.5 L 10 16.5 L 18 8";
+
+/// 部位の見た目を、Slint のプロパティにする。
+fn part_props(kind: WidgetKind, part: &str, s: &PartStyle) -> Vec<(&'static str, String)> {
+    let mut v = Vec::new();
+    match (kind, part) {
+        (WidgetKind::Button, "label") | (WidgetKind::TextInput, "text") => {
+            if let Some(c) = s.color {
+                v.push(("color", c.to_string()));
+            }
+            if let Some(f) = s.font_size {
+                v.push(("font-size", px(f)));
+            }
+            if let Some(w) = s.font_weight {
+                v.push(("font-weight", w.to_string()));
+            }
+        }
+        (WidgetKind::TextInput, "placeholder") => {
+            if let Some(c) = s.color {
+                v.push(("color", c.to_string()));
+            }
+        }
+        (WidgetKind::Checkbox, "check") => {
+            if let Some(c) = s.color {
+                v.push(("stroke", c.to_string()));
+            }
+            if let Some(w) = s.stroke_width {
+                v.push(("stroke-width", px(w)));
+            }
+        }
+        _ => {
+            if let Some(f) = &s.fill {
+                v.push(("background", paint(f)));
+            }
+            if let Some(r) = s.corner_radius {
+                v.push(("border-radius", px(r)));
+            }
+            if let Some(b) = s.border {
+                v.push(("border-width", px(b.width)));
+                v.push(("border-color", b.color.to_string()));
+            }
+            if let Some(sh) = s.shadow {
+                v.push(("drop-shadow-offset-x", px(sh.x)));
+                v.push(("drop-shadow-offset-y", px(sh.y)));
+                v.push(("drop-shadow-blur", px(sh.blur)));
+                v.push(("drop-shadow-color", sh.color.to_string()));
+            }
+            if let Some(size) = s.size {
+                if part == "knob" {
+                    v.push(("width", px(size)));
+                }
+                if part == "knob" || part == "track" {
+                    v.push(("height", px(size)));
+                }
+            }
+        }
+    }
+    v
 }
 
 fn paint(p: &Paint) -> String {
@@ -346,10 +608,9 @@ mod tests {
                                 "type": "text", "text": "こんにちは", "font_size": 14, "font_weight": 700,
                                 "color": "#111827" } ] } }"##,
         );
-        let expected = r#"export component Demo inherits Window {
+        let expected = r#"export component Demo inherits Rectangle {
     width: 200px;
     height: 100px;
-    default-font-family: "Noto Sans JP";
     background: #ffffff;
     box := Rectangle {
         x: 8px;
@@ -363,6 +624,7 @@ mod tests {
         x: 60px;
         y: 8px;
         text: "こんにちは";
+        font-family: "Noto Sans JP";
         font-size: 14px;
         font-weight: 700;
         color: #111827;
