@@ -1,5 +1,8 @@
 /target
 /poc/out
-/poc/web/pkg
+/ui/src/wasm
 /poc/web/node_modules
 /.impeccable
+/ui/node_modules
+/ui/dist
+/ui/src-tauri/gen

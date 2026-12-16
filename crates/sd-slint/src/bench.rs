@@ -27,16 +27,17 @@ pub fn run(poc_root: &Path, browser: Browser) -> Result<bool, String> {
     let root = poc_root.canonicalize().map_err(|e| format!("{}: {e}", poc_root.display()))?;
     let out_dir = root.join("out");
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
-    if !root.join("web/pkg/sd_wasm.js").exists() {
-        return Err("poc/web/pkg がありません。先に wasm-pack build crates/sd-wasm --release --target web --out-dir ../../poc/web/pkg を実行してください".into());
+    if !root.join("../ui/src/wasm/sd_wasm.js").exists() {
+        return Err("ui/src/wasm がありません。先に wasm-pack build crates/sd-wasm --release --target web --out-dir ../../ui/src/wasm を実行してください".into());
     }
     let work = Workspace { web_dir: root.join("web"), chrome_profile: out_dir.join(".chrome-profile") };
-    let (port, results) = serve(root.clone())?;
+    // ページはエディタの描画（ui/）とフォント（fonts/）も読むので、リポジトリ直下から配信する
+    let (port, results) = serve(root.join(".."))?;
 
     let mut rows = Vec::new();
     for (scenario, label) in SCENARIOS {
         print!("{label}（{scenario}）を計測しています…");
-        let url = format!("http://127.0.0.1:{port}/web/bench.html?scenario={scenario}");
+        let url = format!("http://127.0.0.1:{port}/poc/web/bench.html?scenario={scenario}");
         let mut child = browser.open(&url, 1280, 800, &work)?;
         let received = results.recv_timeout(Duration::from_secs(120));
         let _ = child.kill();

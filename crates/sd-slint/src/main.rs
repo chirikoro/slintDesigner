@@ -104,14 +104,14 @@ pub fn generate(design: &Path, probe: bool) -> Result<Generated, String> {
         .unwrap_or_default();
     let out_dir = design_dir.join("..").join("out");
 
-    // デザインのフォルダと同じ階層の assets/fonts にあるフォントを読み込む
-    let mut font_imports: Vec<String> = std::fs::read_dir(design_dir.join("../assets/fonts"))
+    // リポジトリ直下の fonts/ にあるフォントを読み込む（デザインは poc/fixtures/、生成先は poc/out/）
+    let mut font_imports: Vec<String> = std::fs::read_dir(design_dir.join("../../fonts"))
         .into_iter()
         .flatten()
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n.ends_with(".ttf") || n.ends_with(".otf"))
-        .map(|n| format!("../assets/fonts/{n}"))
+        .map(|n| format!("../../fonts/{n}"))
         .collect();
     font_imports.sort();
 

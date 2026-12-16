@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "name": "Styles",
+  "font_family": "Noto Sans JP",
+  "root": {
+    "id": "page", "width": {"fixed": 480}, "height": {"fixed": 400},
+    "type": "frame", "fill": "#f4f5f7",
+    "children": [
+      { "id": "grad_h", "x": 16, "y": 16, "width": {"fixed": 120}, "height": {"fixed": 60},
+        "type": "rect", "corner_radius": 8,
+        "fill": { "linear_gradient": { "angle": 90, "stops": [
+          { "color": "#3b82f6", "position": 0 }, { "color": "#ec4899", "position": 1 } ] } } },
+      { "id": "grad_d", "x": 152, "y": 16, "width": {"fixed": 120}, "height": {"fixed": 60},
+        "type": "rect",
+        "fill": { "linear_gradient": { "angle": 135, "stops": [
+          { "color": "#f59e0b", "position": 0 }, { "color": "#10b98180", "position": 0.5 },
+          { "color": "#1e3a8a", "position": 1 } ] } } },
+      { "id": "grad_v", "x": 288, "y": 16, "width": {"fixed": 60}, "height": {"fixed": 60},
+        "type": "rect",
+        "fill": { "linear_gradient": { "angle": 0, "stops": [
+          { "color": "#000000", "position": 0 }, { "color": "#ffffff", "position": 1 } ] } } },
+      { "id": "bordered", "x": 364, "y": 16, "width": {"fixed": 100}, "height": {"fixed": 60},
+        "type": "rect", "fill": "#ffffff", "corner_radius": 12,
+        "border": { "width": 2, "color": "#2563eb" } },
+
+      { "id": "card", "x": 24, "y": 100, "width": {"fixed": 140}, "height": {"fixed": 80},
+        "type": "rect", "fill": "#ffffff", "corner_radius": 12,
+        "shadow": { "x": 0, "y": 4, "blur": 12, "color": "#00000059" } },
+      { "id": "hard_shadow", "x": 188, "y": 100, "width": {"fixed": 100}, "height": {"fixed": 80},
+        "type": "rect", "fill": "#fde68a",
+        "shadow": { "x": 6, "y": 6, "blur": 0, "color": "#111827" } },
+
+      { "id": "faded", "x": 316, "y": 100, "width": {"fixed": 148}, "height": {"fixed": 80},
+        "type": "frame", "fill": "#2563eb", "opacity": 0.5, "corner_radius": 8,
+        "border": { "width": 4, "color": "#111827" },
+        "children": [
+          { "id": "faded_dot", "x": 0, "y": 0, "width": {"fixed": 40}, "height": {"fixed": 40},
+            "type": "rect", "fill": "#ffffff" },
+          { "id": "faded_label", "x": 52, "y": 24, "width": "hug", "height": "hug",
+            "type": "text", "text": "半透明", "font_size": 16, "color": "#ffffff" } ] },
+
+      { "id": "clipper", "x": 16, "y": 204, "width": {"fixed": 120}, "height": {"fixed": 80},
+        "type": "frame", "fill": "#e5e7eb", "corner_radius": 16, "clip": true,
+        "children": [
+          { "id": "overflow", "x": 60, "y": 40, "width": {"fixed": 100}, "height": {"fixed": 80},
+            "type": "rect", "fill": "#ef4444" } ] },
+
+      { "id": "img_fill", "x": 152, "y": 204, "width": {"fixed": 96}, "height": {"fixed": 80},
+        "type": "frame", "fill": "#d1d5db",
+        "children": [
+          { "id": "img_fill_i", "width": {"fixed": 96}, "height": {"fixed": 80},
+            "type": "image", "src": "../assets/wide.png" } ] },
+      { "id": "img_contain", "x": 264, "y": 204, "width": {"fixed": 96}, "height": {"fixed": 80},
+        "type": "frame", "fill": "#d1d5db",
+        "children": [
+          { "id": "img_contain_i", "width": {"fixed": 96}, "height": {"fixed": 80},
+            "type": "image", "src": "../assets/wide.png", "fit": "contain" } ] },
+      { "id": "img_cover", "x": 376, "y": 204, "width": {"fixed": 96}, "height": {"fixed": 80},
+        "type": "frame", "fill": "#d1d5db",
+        "children": [
+          { "id": "img_cover_i", "width": {"fixed": 96}, "height": {"fixed": 80},
+            "type": "image", "src": "../assets/wide.png", "fit": "cover" } ] },
+
+      { "id": "t_center", "x": 16, "y": 304, "width": {"fixed": 200}, "height": "hug",
+        "type": "text", "text": "中央揃え", "font_size": 16, "color": "#111827", "align": "center" },
+      { "id": "t_right", "x": 16, "y": 332, "width": {"fixed": 200}, "height": "hug",
+        "type": "text", "text": "右揃え", "font_size": 16, "color": "#111827", "align": "right" },
+      { "id": "t_wrap_center", "x": 240, "y": 304, "width": {"fixed": 220}, "height": "hug",
+        "type": "text", "text": "折り返す文字を中央に揃えると、各行が中央に置かれます。", "font_size": 15,
+        "color": "#374151", "wrap": true, "align": "center" }
+    ]
+  }
+}

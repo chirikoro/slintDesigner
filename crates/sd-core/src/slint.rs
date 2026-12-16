@@ -43,8 +43,8 @@ pub fn to_slint(doc: &Document, opts: &SlintOptions) -> Result<String, Vec<Issue
     if let Some(family) = &doc.font_family {
         w.prop("default-font-family", &string_lit(family));
     }
-    if let Some(fill) = root.fill {
-        w.prop("background", &fill.to_string());
+    if let Some(fill) = &root.shape.fill {
+        w.prop("background", &paint(fill));
     }
     if opts.probe {
         let mut ids = Vec::new();
@@ -144,13 +144,19 @@ impl Writer<'_> {
         };
         self.open(&format!("{} := {element}", n.id));
         self.geometry(n, parent);
+        if n.opacity != 1.0 {
+            self.prop("opacity", &num(n.opacity));
+        }
 
         match &n.kind {
             NodeKind::Frame(f) => {
-                self.fill(f.fill, f.corner_radius);
+                self.shape(&f.shape);
+                if f.clip {
+                    self.prop("clip", "true");
+                }
                 self.frame_body(f);
             }
-            NodeKind::Rect(r) => self.fill(r.fill, r.corner_radius),
+            NodeKind::Rect(r) => self.shape(&r.shape),
             NodeKind::Text(t) => {
                 self.prop("text", &string_lit(&t.text));
                 self.prop("font-size", &px(t.font_size));
@@ -161,11 +167,23 @@ impl Writer<'_> {
                 if t.wrap {
                     self.prop("wrap", "word-wrap");
                 }
+                match t.align {
+                    TextAlign::Left => {}
+                    TextAlign::Center => self.prop("horizontal-alignment", "center"),
+                    TextAlign::Right => self.prop("horizontal-alignment", "right"),
+                }
             }
             NodeKind::Image(i) => {
                 let path = format!("{}{}", self.opts.asset_prefix, i.src);
                 self.prop("source", &format!("@image-url({})", string_lit(&path)));
-                self.prop("image-fit", "fill");
+                self.prop(
+                    "image-fit",
+                    match i.fit {
+                        ImageFit::Fill => "fill",
+                        ImageFit::Contain => "contain",
+                        ImageFit::Cover => "cover",
+                    },
+                );
             }
         }
         self.close();
@@ -202,12 +220,22 @@ impl Writer<'_> {
         }
     }
 
-    fn fill(&mut self, fill: Option<crate::Color>, radius: f32) {
-        if let Some(c) = fill {
-            self.prop("background", &c.to_string());
+    fn shape(&mut self, shape: &Shape) {
+        if let Some(fill) = &shape.fill {
+            self.prop("background", &paint(fill));
         }
-        if radius != 0.0 {
-            self.prop("border-radius", &px(radius));
+        if shape.corner_radius != 0.0 {
+            self.prop("border-radius", &px(shape.corner_radius));
+        }
+        if let Some(b) = shape.border {
+            self.prop("border-width", &px(b.width));
+            self.prop("border-color", &b.color.to_string());
+        }
+        if let Some(sh) = shape.shadow {
+            self.prop("drop-shadow-offset-x", &px(sh.x));
+            self.prop("drop-shadow-offset-y", &px(sh.y));
+            self.prop("drop-shadow-blur", &px(sh.blur));
+            self.prop("drop-shadow-color", &sh.color.to_string());
         }
     }
 }
@@ -235,6 +263,25 @@ fn stretch_prop(axis: Axis) -> &'static str {
 
 fn preferred(axis: Axis) -> String {
     format!("self.preferred-{}", size_prop(axis))
+}
+
+fn paint(p: &Paint) -> String {
+    match p {
+        Paint::Solid(c) => c.to_string(),
+        Paint::LinearGradient { linear_gradient: g } => {
+            let mut out = format!("@linear-gradient({}deg", num(g.angle));
+            for s in &g.stops {
+                let _ = write!(out, ", {} {}%", s.color, num(s.position * 100.0));
+            }
+            out.push(')');
+            out
+        }
+    }
+}
+
+fn num(v: f32) -> String {
+    let v = if v == 0.0 { 0.0 } else { v };
+    format!("{v}")
 }
 
 fn px(v: f32) -> String {
@@ -380,6 +427,36 @@ mod tests {
         assert!(out.contains("out property <length> sdp-box-x: box.absolute-position.x;"), "{out}");
         assert!(out.contains("out property <length> sdp-box-h: box.height;"), "{out}");
         assert!(!out.contains("sdp-page-"), "最上位は出さない: {out}");
+    }
+
+    #[test]
+    fn shape_styles() {
+        let out = generate(
+            r##"{ "version": 1, "name": "Demo",
+                  "root": { "id": "page", "width": {"fixed": 200}, "height": {"fixed": 100}, "type": "frame",
+                            "children": [
+                              { "id": "card", "width": {"fixed": 40}, "height": {"fixed": 20}, "type": "frame",
+                                "opacity": 0.5, "clip": true,
+                                "fill": { "linear_gradient": { "angle": 90, "stops": [
+                                    { "color": "#f00", "position": 0 }, { "color": "#0000ff80", "position": 0.25 } ] } },
+                                "border": { "width": 1, "color": "#000" },
+                                "shadow": { "y": 2, "blur": 8, "color": "#00000040" } },
+                              { "id": "t", "width": {"fixed": 40}, "height": "hug", "type": "text", "text": "a",
+                                "font_size": 14, "color": "#000", "align": "center" },
+                              { "id": "img", "width": {"fixed": 40}, "height": {"fixed": 40}, "type": "image",
+                                "src": "a.png", "fit": "cover" } ] } }"##,
+        );
+        for expected in [
+            "opacity: 0.5;",
+            "background: @linear-gradient(90deg, #ff0000 0%, #0000ff80 25%);",
+            "border-width: 1px;\n        border-color: #000000;",
+            "drop-shadow-offset-x: 0px;\n        drop-shadow-offset-y: 2px;\n        drop-shadow-blur: 8px;\n        drop-shadow-color: #00000040;",
+            "clip: true;",
+            "horizontal-alignment: center;",
+            "image-fit: cover;",
+        ] {
+            assert!(out.contains(expected), "{expected}\n---\n{out}");
+        }
     }
 
     #[test]

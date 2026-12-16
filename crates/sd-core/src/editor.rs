@@ -4,14 +4,56 @@
 //! 文書全体を複製・書き出しせず、ID から要素へ直接たどって必要な値だけを変える。
 //! ドラッグのように連続する変更は `begin`〜`commit` で1つの Undo 単位にまとめる。
 
-use crate::model::{Document, Node, Sizing};
-use std::collections::HashMap;
+use crate::model::{Document, Node, NodeKind, Sizing};
+use crate::validate::{Issue, validate};
+use std::collections::{HashMap, HashSet};
+
+/// 自由配置での位置と、縦横の大きさの決め方。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Geometry {
+    pub x: f32,
+    pub y: f32,
+    pub width: Sizing,
+    pub height: Sizing,
+}
+
+impl Geometry {
+    fn of(n: &Node) -> Self {
+        Self { x: n.x, y: n.y, width: n.width, height: n.height }
+    }
+
+    fn write(self, n: &mut Node) {
+        n.x = self.x;
+        n.y = self.y;
+        n.width = self.width;
+        n.height = self.height;
+    }
+}
 
 /// 元に戻すための記録。変更前と変更後の値を持つ。
 #[derive(Debug, Clone, PartialEq)]
 enum Change {
-    Position { id: String, before: (f32, f32), after: (f32, f32) },
-    Width { id: String, before: Sizing, after: Sizing },
+    /// 位置と大きさ。ドラッグ中はフレームごとに来るので、軽い形で持つ。
+    Geometry { id: String, before: Geometry, after: Geometry },
+    /// 子要素以外のすべての値。`before`・`after` の子要素は常に空。
+    Props { id: String, before: Box<Node>, after: Box<Node> },
+    Insert { parent: String, index: usize, node: Box<Node> },
+    Remove { parent: String, index: usize, node: Box<Node> },
+}
+
+impl Change {
+    fn inverse(&self) -> Self {
+        match self.clone() {
+            Self::Geometry { id, before, after } => Self::Geometry { id, before: after, after: before },
+            Self::Props { id, before, after } => Self::Props { id, before: after, after: before },
+            Self::Insert { parent, index, node } => Self::Remove { parent, index, node },
+            Self::Remove { parent, index, node } => Self::Insert { parent, index, node },
+        }
+    }
+
+    fn is_structural(&self) -> bool {
+        matches!(self, Self::Insert { .. } | Self::Remove { .. })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -31,19 +73,42 @@ pub struct Editor {
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditError {
     UnknownId(String),
+    /// 子要素を持てない要素に子を入れようとした。
+    NotAFrame(String),
+    /// 最上位の要素は削除・移動できない。
+    Root,
+    /// 要素を自分の中へ移そうとした。
+    IntoItself(String),
+    /// ID や種類は `update` では変えられない。
+    Immutable(String),
+    /// 変更すると文書が書き出せない形になる。変更は取り消してある。
+    Invalid(Vec<Issue>),
 }
 
 impl std::fmt::Display for EditError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnknownId(id) => write!(f, "要素 {id} が見つかりません"),
+            Self::NotAFrame(id) => write!(f, "要素 {id} は子要素を持てません"),
+            Self::Root => f.write_str("最上位の要素は削除・移動できません"),
+            Self::IntoItself(id) => write!(f, "要素 {id} を自分の中へは移せません"),
+            Self::Immutable(id) => write!(f, "要素 {id} の ID と種類は変えられません"),
+            Self::Invalid(issues) => {
+                let list: Vec<String> = issues.iter().map(|i| i.to_string()).collect();
+                write!(f, "{}", list.join("\n"))
+            }
         }
     }
 }
 
 impl Editor {
     pub fn new(doc: Document) -> Self {
-        let mut paths = HashMap::new();
+        let mut e = Self { doc, paths: HashMap::new(), undo: Vec::new(), redo: Vec::new(), open: None };
+        e.reindex();
+        e
+    }
+
+    fn reindex(&mut self) {
         fn walk(n: &Node, path: &mut Vec<usize>, out: &mut HashMap<String, Vec<usize>>) {
             out.insert(n.id.clone(), path.clone());
             for (i, c) in n.children().iter().enumerate() {
@@ -52,8 +117,8 @@ impl Editor {
                 path.pop();
             }
         }
-        walk(&doc.root, &mut Vec::new(), &mut paths);
-        Self { doc, paths, undo: Vec::new(), redo: Vec::new(), open: None }
+        self.paths.clear();
+        walk(&self.doc.root, &mut Vec::new(), &mut self.paths);
     }
 
     pub fn document(&self) -> &Document {
@@ -72,12 +137,38 @@ impl Editor {
         let path = self.paths.get(id).ok_or_else(|| EditError::UnknownId(id.to_string()))?;
         let mut n = &mut self.doc.root;
         for &i in path {
-            let crate::NodeKind::Frame(f) = &mut n.kind else {
-                unreachable!("子を持つのはフレームだけ")
-            };
-            n = &mut f.children[i];
+            n = &mut n.children_mut().expect("子を持つのはフレームだけ")[i];
         }
         Ok(n)
+    }
+
+    /// 親の ID と、親の中での番号。最上位なら `None`。
+    pub fn parent_of(&self, id: &str) -> Option<(String, usize)> {
+        let path = self.paths.get(id)?;
+        let (&index, parent_path) = path.split_last()?;
+        let mut n = &self.doc.root;
+        for &i in parent_path {
+            n = &n.children()[i];
+        }
+        Some((n.id.clone(), index))
+    }
+
+    /// まだ使われていない ID を作る（例: `rect-3`）。
+    pub fn new_id(&self, prefix: &str) -> String {
+        let used: HashSet<String> = self.paths.keys().map(|k| k.replace('_', "-")).collect();
+        let prefix = if crate::validate::is_ident(prefix) { prefix } else { "node" };
+        (1..)
+            .map(|n| format!("{prefix}-{n}"))
+            .find(|id| !used.contains(&id.replace('_', "-")))
+            .expect("いつかは空いている")
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty() || self.open.as_ref().is_some_and(|t| !t.changes.is_empty())
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
     }
 
     /// 連続する変更を1つの Undo 単位にまとめ始める。すでに始まっていれば何もしない。
@@ -95,26 +186,35 @@ impl Editor {
         }
     }
 
-    /// 変更を記録する。同じ要素の同じ値への連続した変更は、最初の「変更前」を残して1つにまとめる。
+    /// まとめている途中の変更をすべて取り消す。
+    pub fn rollback(&mut self) {
+        if let Some(t) = self.open.take() {
+            for c in t.changes.iter().rev() {
+                self.apply(&c.inverse());
+            }
+        }
+    }
+
+    /// 変更を記録する。同じ要素の同じ種類の値への連続した変更は、最初の「変更前」を残して1つにまとめる。
     fn record(&mut self, change: Change) {
         let auto = self.open.is_none();
         let t = self.open.get_or_insert_with(Transaction::default);
-        let merged = t.changes.iter_mut().rev().find_map(|c| match (c, &change) {
-            (Change::Position { id, after, .. }, Change::Position { id: new_id, after: a, .. })
+        let merged = match (t.changes.last_mut(), &change) {
+            (Some(Change::Geometry { id, after, .. }), Change::Geometry { id: new_id, after: a, .. })
                 if id == new_id =>
             {
                 *after = *a;
-                Some(())
+                true
             }
-            (Change::Width { id, after, .. }, Change::Width { id: new_id, after: a, .. })
+            (Some(Change::Props { id, after, .. }), Change::Props { id: new_id, after: a, .. })
                 if id == new_id =>
             {
-                *after = *a;
-                Some(())
+                *after = a.clone();
+                true
             }
-            _ => None,
-        });
-        if merged.is_none() {
+            _ => false,
+        };
+        if !merged {
             t.changes.push(change);
         }
         if auto {
@@ -122,14 +222,31 @@ impl Editor {
         }
     }
 
-    /// 要素を指定した位置へ動かす（親が自由配置のときの位置）。
-    pub fn move_to(&mut self, id: &str, x: f32, y: f32) -> Result<(), EditError> {
-        let n = self.node_mut(id)?;
-        let before = (n.x, n.y);
-        n.x = x;
-        n.y = y;
-        self.record(Change::Position { id: id.to_string(), before, after: (x, y) });
+    /// 変更を反映し、文書が書き出せる形のままなら記録する。そうでなければ元に戻す。
+    fn change_checked(&mut self, change: Change) -> Result<(), EditError> {
+        self.apply(&change);
+        let issues = validate(&self.doc);
+        if !issues.is_empty() {
+            self.apply(&change.inverse());
+            return Err(EditError::Invalid(issues));
+        }
+        self.record(change);
         Ok(())
+    }
+
+    fn set_geometry_unchecked(&mut self, id: &str, after: Geometry) -> Result<(), EditError> {
+        let n = self.node_mut(id)?;
+        let before = Geometry::of(n);
+        after.write(n);
+        self.record(Change::Geometry { id: id.to_string(), before, after });
+        Ok(())
+    }
+
+    /// 要素を指定した位置へ動かす（親が自由配置のときの位置）。
+    /// ドラッグ中にフレームごとに呼ばれるので、文書全体の検証はしない（位置は形を壊さない）。
+    pub fn move_to(&mut self, id: &str, x: f32, y: f32) -> Result<(), EditError> {
+        let g = Geometry { x, y, ..Geometry::of(self.node(id).ok_or_else(|| EditError::UnknownId(id.into()))?) };
+        self.set_geometry_unchecked(id, g)
     }
 
     /// 複数の要素をまとめてずらす（1回の Undo 単位）。動かした後の位置を [x0, y0, x1, y1, ...] の順で返す。
@@ -154,25 +271,158 @@ impl Editor {
 
     /// 要素の幅を固定値にする。
     pub fn set_fixed_width(&mut self, id: &str, width: f32) -> Result<(), EditError> {
-        let n = self.node_mut(id)?;
-        let before = n.width;
-        n.width = Sizing::Fixed(width);
-        self.record(Change::Width { id: id.to_string(), before, after: Sizing::Fixed(width) });
+        let g = Geometry::of(self.node(id).ok_or_else(|| EditError::UnknownId(id.into()))?);
+        self.set_geometry(id, Geometry { width: Sizing::Fixed(width), ..g })
+    }
+
+    /// 位置と大きさの決め方を変える。書き出せない組み合わせ（自由配置での「広げる」など）は拒む。
+    pub fn set_geometry(&mut self, id: &str, g: Geometry) -> Result<(), EditError> {
+        let before = Geometry::of(self.node(id).ok_or_else(|| EditError::UnknownId(id.into()))?);
+        if before == g {
+            return Ok(());
+        }
+        self.change_checked(Change::Geometry { id: id.to_string(), before, after: g })
+    }
+
+    /// 子要素以外の値をまとめて置き換える。`node` の子要素は無視する。ID と種類は変えられない。
+    pub fn update(&mut self, id: &str, mut node: Node) -> Result<(), EditError> {
+        let current = self.node(id).ok_or_else(|| EditError::UnknownId(id.into()))?;
+        if node.id != current.id
+            || std::mem::discriminant(&node.kind) != std::mem::discriminant(&current.kind)
+        {
+            return Err(EditError::Immutable(id.into()));
+        }
+        let before = Box::new(without_children(current));
+        if let Some(c) = node.children_mut() {
+            c.clear();
+        }
+        if *before == node {
+            return Ok(());
+        }
+        self.change_checked(Change::Props { id: id.to_string(), before, after: Box::new(node) })
+    }
+
+    /// 要素（子要素を含む）を `parent` の `index` 番目に入れる。
+    pub fn insert(&mut self, parent: &str, index: usize, node: Node) -> Result<(), EditError> {
+        let p = self.node(parent).ok_or_else(|| EditError::UnknownId(parent.into()))?;
+        let NodeKind::Frame(f) = &p.kind else { return Err(EditError::NotAFrame(parent.into())) };
+        let index = index.min(f.children.len());
+        self.change_checked(Change::Insert { parent: parent.into(), index, node: Box::new(node) })
+    }
+
+    /// 要素を子要素ごと削除する。
+    pub fn remove(&mut self, id: &str) -> Result<(), EditError> {
+        let (parent, index) = self.parent_of(id).ok_or(if self.paths.contains_key(id) {
+            EditError::Root
+        } else {
+            EditError::UnknownId(id.into())
+        })?;
+        let node = Box::new(self.node(id).expect("確認済み").clone());
+        self.change_checked(Change::Remove { parent, index, node })
+    }
+
+    /// 要素を別の親（または同じ親の別の位置）へ移す。`index` は取り除いた後の並びでの番号。
+    /// 書き出せない形になる場合は、何も変えずにエラーを返す（1回の Undo 単位）。
+    pub fn move_node(&mut self, id: &str, parent: &str, index: usize) -> Result<(), EditError> {
+        let (old_parent, old_index) = self.parent_of(id).ok_or(if self.paths.contains_key(id) {
+            EditError::Root
+        } else {
+            EditError::UnknownId(id.into())
+        })?;
+        let target = self.paths.get(parent).ok_or_else(|| EditError::UnknownId(parent.into()))?;
+        if target.starts_with(&self.paths[id]) {
+            return Err(EditError::IntoItself(id.into()));
+        }
+        let NodeKind::Frame(f) = &self.node(parent).expect("確認済み").kind else {
+            return Err(EditError::NotAFrame(parent.into()));
+        };
+        let len_after = f.children.len() - usize::from(parent == old_parent);
+        let index = index.min(len_after);
+        if parent == old_parent && index == old_index {
+            return Ok(());
+        }
+        let node = Box::new(self.node(id).expect("確認済み").clone());
+        let remove = Change::Remove { parent: old_parent, index: old_index, node: node.clone() };
+        let insert = Change::Insert { parent: parent.into(), index, node };
+        self.apply(&remove);
+        self.apply(&insert);
+        let issues = validate(&self.doc);
+        if !issues.is_empty() {
+            self.apply(&insert.inverse());
+            self.apply(&remove.inverse());
+            return Err(EditError::Invalid(issues));
+        }
+        let auto = self.open.is_none();
+        self.begin();
+        self.record(remove);
+        self.record(insert);
+        if auto {
+            self.commit();
+        }
         Ok(())
     }
 
-    fn apply(&mut self, change: &Change, forward: bool) {
+    /// 要素を子要素ごと複製し、すぐ後ろに置く。自由配置なら少しずらす。新しい ID を返す。
+    pub fn duplicate(&mut self, id: &str) -> Result<String, EditError> {
+        let (parent, index) = self.parent_of(id).ok_or(if self.paths.contains_key(id) {
+            EditError::Root
+        } else {
+            EditError::UnknownId(id.into())
+        })?;
+        let mut copy = self.node(id).expect("確認済み").clone();
+        let mut taken: HashSet<String> = self.paths.keys().map(|k| k.replace('_', "-")).collect();
+        fn reid(n: &mut Node, taken: &mut HashSet<String>) {
+            let base = n.id.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-' || c == '_');
+            let base = if base.is_empty() { "node" } else { base };
+            let id = (1..)
+                .map(|k| format!("{base}-{k}"))
+                .find(|c| !taken.contains(&c.replace('_', "-")))
+                .expect("いつかは空いている");
+            taken.insert(id.replace('_', "-"));
+            n.id = id;
+            if let Some(children) = n.children_mut() {
+                for c in children {
+                    reid(c, taken);
+                }
+            }
+        }
+        reid(&mut copy, &mut taken);
+        if matches!(
+            &self.node(&parent).expect("親はある").kind,
+            NodeKind::Frame(f) if matches!(f.layout, crate::Layout::Free)
+        ) {
+            copy.x += 16.0;
+            copy.y += 16.0;
+        }
+        let new_id = copy.id.clone();
+        self.insert(&parent, index + 1, copy)?;
+        Ok(new_id)
+    }
+
+    fn apply(&mut self, change: &Change) {
         match change {
-            Change::Position { id, before, after } => {
-                let (x, y) = if forward { *after } else { *before };
-                let n = self.node_mut(id).expect("記録した要素は消えない");
-                n.x = x;
-                n.y = y;
+            Change::Geometry { id, after, .. } => {
+                after.write(self.node_mut(id).expect("記録した要素はある"));
             }
-            Change::Width { id, before, after } => {
-                let w = if forward { *after } else { *before };
-                self.node_mut(id).expect("記録した要素は消えない").width = w;
+            Change::Props { id, after, .. } => {
+                let n = self.node_mut(id).expect("記録した要素はある");
+                let children = n.children_mut().map(std::mem::take);
+                *n = (**after).clone();
+                if let (Some(slot), Some(children)) = (n.children_mut(), children) {
+                    *slot = children;
+                }
             }
+            Change::Insert { parent, index, node } => {
+                let p = self.node_mut(parent).expect("記録した親はある");
+                p.children_mut().expect("親はフレーム").insert(*index, (**node).clone());
+            }
+            Change::Remove { parent, index, .. } => {
+                let p = self.node_mut(parent).expect("記録した親はある");
+                p.children_mut().expect("親はフレーム").remove(*index);
+            }
+        }
+        if change.is_structural() {
+            self.reindex();
         }
     }
 
@@ -181,7 +431,7 @@ impl Editor {
         self.commit();
         let Some(t) = self.undo.pop() else { return false };
         for c in t.changes.iter().rev() {
-            self.apply(c, false);
+            self.apply(&c.inverse());
         }
         self.redo.push(t);
         true
@@ -192,11 +442,20 @@ impl Editor {
         self.commit();
         let Some(t) = self.redo.pop() else { return false };
         for c in &t.changes {
-            self.apply(c, true);
+            self.apply(c);
         }
         self.undo.push(t);
         true
     }
+}
+
+/// 子要素を除いた複製。
+pub fn without_children(n: &Node) -> Node {
+    let mut copy = Node { kind: n.kind.clone(), ..n.clone() };
+    if let Some(c) = copy.children_mut() {
+        c.clear();
+    }
+    copy
 }
 
 #[cfg(test)]
@@ -268,5 +527,92 @@ mod tests {
         e.undo();
         e.move_to("b", 9.0, 9.0).unwrap();
         assert!(!e.redo());
+    }
+
+    fn rect(id: &str) -> Node {
+        crate::from_json(&format!(
+            r#"{{ "version": 1, "name": "X", "root": {{ "id": "{id}", "width": {{"fixed": 10}}, "height": {{"fixed": 10}}, "type": "rect" }} }}"#
+        ))
+        .unwrap()
+        .root
+    }
+
+    #[test]
+    fn insert_remove_and_undo() {
+        let mut e = editor();
+        let id = e.new_id("rect");
+        assert_eq!(id, "rect-1");
+        e.insert("group", 0, rect(&id)).unwrap();
+        assert_eq!(e.parent_of("rect-1"), Some(("group".into(), 0)));
+        assert_eq!(e.parent_of("b"), Some(("group".into(), 1)), "後ろの要素の番号も更新される");
+        assert!(e.insert("a", 0, rect("x")).is_err(), "四角形は子を持てない");
+        assert!(matches!(e.insert("group", 0, rect("b")), Err(EditError::Invalid(_))), "ID の重複");
+        e.remove("group").unwrap();
+        assert!(e.node("b").is_none());
+        assert!(e.undo());
+        assert_eq!(e.node("b").unwrap().x, 1.0, "子要素ごと戻る");
+        assert!(e.undo());
+        assert!(e.node("rect-1").is_none());
+        assert_eq!(e.remove("page"), Err(EditError::Root));
+    }
+
+    #[test]
+    fn update_props_merges_and_rejects_invalid() {
+        let mut e = editor();
+        let mut n = without_children(e.node("group").unwrap());
+        n.opacity = 0.5;
+        e.begin();
+        e.update("group", n.clone()).unwrap();
+        n.opacity = 0.25;
+        e.update("group", n.clone()).unwrap();
+        e.commit();
+        assert_eq!(e.node("group").unwrap().children().len(), 1, "子要素は残る");
+        n.opacity = 2.0;
+        assert!(matches!(e.update("group", n.clone()), Err(EditError::Invalid(_))));
+        assert_eq!(e.node("group").unwrap().opacity, 0.25, "不正な値は反映しない");
+        n.id = "other".into();
+        assert_eq!(e.update("group", n), Err(EditError::Immutable("group".into())));
+        assert!(e.undo());
+        assert_eq!(e.node("group").unwrap().opacity, 1.0, "連続した変更は1回で戻る");
+        assert!(!e.undo());
+    }
+
+    #[test]
+    fn move_node_between_parents() {
+        let mut e = editor();
+        e.move_node("a", "group", 1).unwrap();
+        assert_eq!(e.parent_of("a"), Some(("group".into(), 1)));
+        assert_eq!(e.parent_of("group"), Some(("page".into(), 0)));
+        assert_eq!(e.move_node("b", "a", 0), Err(EditError::NotAFrame("a".into())));
+        assert_eq!(e.move_node("group", "group", 0), Err(EditError::IntoItself("group".into())));
+        assert!(e.undo());
+        assert_eq!(e.parent_of("a"), Some(("page".into(), 0)), "1回で元の位置へ");
+        // 並べ替え
+        e.move_node("a", "page", 1).unwrap();
+        assert_eq!(e.parent_of("a"), Some(("page".into(), 1)));
+    }
+
+    #[test]
+    fn duplicate_gives_new_ids() {
+        let mut e = editor();
+        let id = e.duplicate("group").unwrap();
+        assert_eq!(id, "group-1");
+        let copy = e.node(&id).unwrap();
+        assert_eq!(copy.children()[0].id, "b-1");
+        assert_eq!((copy.x, copy.y), (16.0, 16.0));
+        assert_eq!(e.parent_of(&id), Some(("page".into(), 2)));
+        assert!(crate::validate(e.document()).is_empty());
+    }
+
+    #[test]
+    fn rollback_discards_open_changes() {
+        let mut e = editor();
+        e.begin();
+        e.move_to("a", 0.0, 0.0).unwrap();
+        e.remove("b").unwrap();
+        e.rollback();
+        assert_eq!(pos(&e, "a"), (10.0, 20.0));
+        assert!(e.node("b").is_some());
+        assert!(!e.can_undo());
     }
 }

@@ -131,8 +131,8 @@ fn render_web(g: &Generated, port: u16, browser: Browser, work: &Workspace) -> R
         r#"<!doctype html>
 <html><head><meta charset="utf-8">
 <style>
-@font-face {{ font-family: "Noto Sans JP"; src: url("../assets/fonts/NotoSansJP-Regular.ttf"); font-weight: 400; }}
-@font-face {{ font-family: "Noto Sans JP"; src: url("../assets/fonts/NotoSansJP-Bold.ttf"); font-weight: 700; }}
+@font-face {{ font-family: "Noto Sans JP"; src: url("../../fonts/NotoSansJP-Regular.ttf"); font-weight: 400; }}
+@font-face {{ font-family: "Noto Sans JP"; src: url("../../fonts/NotoSansJP-Bold.ttf"); font-weight: 700; }}
 html, body {{ margin: 0; padding: 0; background: #fff; }}
 </style></head><body>
 <script>window.SD_DOC = {json};</script>
@@ -142,7 +142,7 @@ html, body {{ margin: 0; padding: 0; background: #fff; }}
     );
     std::fs::write(&html_path, html).map_err(|e| e.to_string())?;
     // WASM やフォントを読み込むため、file:// ではなく内蔵の HTTP サーバーから開く
-    let url = format!("http://127.0.0.1:{port}/out/{}.web.html", g.stem);
+    let url = format!("http://127.0.0.1:{port}/poc/out/{}.web.html", g.stem);
     let out_dir = g.out_dir.canonicalize().map_err(|e| e.to_string())?;
     let shot = out_dir.join(format!("{}.web{}.png", g.stem, browser.suffix()));
     let text = browser.capture(&url, w, h, &shot, work)?;
@@ -403,7 +403,8 @@ fn compare_one(design: &Path, port: u16, browser: Browser, work: &Workspace) -> 
 /// 比較を実行し、`out/report.md` に結果を書く。すべて合格なら true。
 pub fn run(designs: &[PathBuf], browser: Browser) -> Result<bool, String> {
     slint::platform::set_platform(Box::new(Headless)).map_err(|e| format!("{e:?}"))?;
-    // デザインのフォルダの1つ上（poc/）を配信する
+    // デザインのフォルダの1つ上が poc/。ページはエディタの描画（ui/）とフォント（fonts/）も読むので、
+    // リポジトリ直下から配信する
     let site_root = designs[0]
         .parent()
         .unwrap_or(Path::new("."))
@@ -414,7 +415,7 @@ pub fn run(designs: &[PathBuf], browser: Browser) -> Result<bool, String> {
         web_dir: site_root.join("web"),
         chrome_profile: site_root.join("out/.chrome-profile"),
     };
-    let (port, _results) = serve(site_root)?;
+    let (port, _results) = serve(site_root.join(".."))?;
 
     let mut results = Vec::new();
     for d in designs {

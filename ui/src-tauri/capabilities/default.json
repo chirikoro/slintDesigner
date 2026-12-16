@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "エディタのウィンドウに許可する操作",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

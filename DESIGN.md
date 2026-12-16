@@ -189,7 +189,7 @@ cargo run -p sd-slint -- show poc/fixtures/04-settings-like.json   # ウィン�
 
 ### 手順3に向けて残っていること
 
-- ~~フォントファイルがまだない~~ → 手順3で対応済み（`poc/assets/fonts/`）
+- ~~フォントファイルがまだない~~ → 手順3で対応済み（現在はリポジトリ直下の `fonts/`）
 - 書き出すコンポーネントは、今は表示しやすいよう `Window` を継承している。アプリに組み込む本番の書き出しでは、`Window` 以外を継承する形を検討する。
 - フレームは子要素をはみ出した部分で切り取らない（Slint の `clip` を使っていない）。
 
@@ -209,7 +209,7 @@ cargo run -p sd-slint -- show poc/fixtures/04-settings-like.json   # ウィン�
 確認方法:
 
 ```sh
-wasm-pack build crates/sd-wasm --release --target web --out-dir ../../poc/web/pkg
+wasm-pack build crates/sd-wasm --release --target web --out-dir ../../ui/src/wasm
 cargo run -p sd-slint -- compare poc/fixtures/*.json   # 結果は poc/out/report.md と *.compare.png
 ```
 
@@ -259,7 +259,7 @@ cargo run -p sd-slint -- compare poc/fixtures/*.json   # 結果は poc/out/repor
 確認方法:
 
 ```sh
-wasm-pack build crates/sd-wasm --release --target web --out-dir ../../poc/web/pkg
+wasm-pack build crates/sd-wasm --release --target web --out-dir ../../ui/src/wasm
 cargo run -p sd-slint -- bench    # 結果は poc/out/bench.md
 ```
 
@@ -310,3 +310,44 @@ cargo run -p sd-slint -- bench --browser webkit                         # poc/ou
 - **WebKit は、Web フォントを文字に使うまで読み込まない。** `document.fonts.ready` を待つだけでは、読み込み前の代わりのフォントで文字の大きさを測ってしまい、「内容に合わせる」幅が最大 12px 狭くなった（Chrome では起きない）。描く前に `FontFace.load()` で明示的に読み込むようにして解決した（`lib.js` の `loadFonts`）。
 - WebKit は `text-spacing-trim` に対応していないが、約物を既定で詰めないため、改行位置は一致した。
 - 今回の WebKit は Playwright が用意したもので、Tauri が実際に使うのは macOS に入っている WKWebView。エンジンは同じだが版は macOS によって変わるため、Tauri のアプリを作った段階で、アプリの中でも同じ比較を流せるようにしておく。
+
+### 2026-12-16: 静的な1画面（途中）
+
+#### できたこと
+
+- **データモデル**: グラデーション（線形）、枠線、影、不透明度、はみ出しの切り取り、画像の収め方（伸ばす・収める・覆う）、文字の横揃えを追加した。どれも `.slint` に書き出せ、検証用デザイン `05-styles` で Web と Slint の描画を比べ、Chrome と WebKit の両方で位置と改行が一致した。
+- **編集操作（中核）**: 要素の追加・削除・別の親への移動・並べ替え・複製・値の変更。すべて Undo/Redo できる。変更のたびに文書全体を検証し、書き出せない形になる変更は反映しない。
+- **エディタの画面**（`ui/`、Vite + TypeScript、フレームワークなし）
+  - キャンバス: クリックで外側の要素から選び、ダブルクリックで中へ入る（Figma と同じ）。自由配置はドラッグで移動、縦横の並びの中はドラッグで並べ替え。取っ手で大きさを変える。矢印キーで1px（Shift で10px）動かす
+  - レイヤー、プロパティ（位置・大きさの決め方、並べ方、塗り、角丸、枠線、影、文字、画像）、ツールバー
+  - ⌘Z / ⇧⌘Z、⌘S、⌘O、⌘E（書き出し）、⌘P（Slint で確認）、⌘D（複製）、Delete
+- **アプリ本体**（`ui/src-tauri`、Tauri 2）: 開く・保存、`.slint` の書き出し（フォントを書き出し先の `fonts/` に置き、画像は文書からの相対パスで参照）、画像の選択（文書のフォルダの外なら `images/` に写す）
+- **プレビュー**（`crates/sd-preview`）: 本物の Slint で表示する別プロセス。Tauri と Slint はどちらも macOS のメインスレッドでイベントループを回す必要があるため、プロセスを分けた。標準入力で生成コードを受け取り、同じウィンドウ位置で表示を差し替える。
+
+#### 構成の変更
+
+- 描画のコードを `ui/src/render/canvas.js` に移し、エディタと比較・計測ツールで同じものを使う（比較で確かめた描画が、そのままエディタの描画になる）
+- フォントを `fonts/`、WASM の出力を `ui/src/wasm/` に移した
+- Vite は 6 を使う（7 以降は Node 20.19 以上が必要。今の環境は 20.16）
+
+#### わかったこと
+
+- **不透明度は、Slint の描画方式によって見え方が変わる。** Slint の説明では子要素ごとまとめて透明にする（Web と同じ）が、比較に使っているソフトウェアレンダラーは子要素を1つずつ透明にして描く。子要素が重なる部分で差が出る。エディタは説明どおりの描き方にしている。実際のアプリが使う femtovg / Skia での確認は残っている。
+- 影（ぼかしあり・なし）、グラデーションの角度、枠線、角丸での切り取り、画像の収め方は、目で見て差がない。
+
+#### 起動方法
+
+```sh
+(cd ui && npm install)
+(cd ui && npx tauri dev)     # WASM とプレビュー用のプログラムも作ってから起動する
+(cd ui && npm run dev)       # ブラウザだけで試す（保存・書き出し・プレビューは使えない）
+                             # http://localhost:1420/?open=04-settings-like で検証用デザインを開く
+```
+
+#### 残っていること
+
+- 実際のアプリ（WKWebView）での操作確認（保存・書き出し・プレビューはダイアログを使うため、自動では確かめていない）
+- 書き出すコンポーネントが `Window` を継承している（組み込み用には変える）
+- 文書名（コンポーネント名）とフォントを画面から変える手段
+- 拡大・縮小表示、整列のガイド、自由配置の要素を別のフレームへドラッグで移す操作
+- 文字を直接キャンバス上で編集する操作

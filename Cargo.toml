@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/sd-core", "crates/sd-slint", "crates/sd-wasm"]
+members = ["crates/sd-core", "crates/sd-preview", "crates/sd-slint", "crates/sd-wasm", "ui/src-tauri"]
 
 [workspace.package]
 edition = "2024"

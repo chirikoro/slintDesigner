@@ -1,6 +1,6 @@
 //! 保存形式（バージョン番号付きの JSON）と同じ形のデータモデル。
 //!
-//! 技術検証用の最小版。状態、公開する接点、共有スタイルは後の段階で足す。
+//! 状態、公開する接点、共有スタイルは後の段階で足す。
 
 use crate::color::Color;
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,9 @@ pub struct Node {
     pub y: f32,
     pub width: Sizing,
     pub height: Sizing,
+    /// 不透明度（0〜1）。子要素を含めた全体に掛かる。
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub opacity: f32,
     #[serde(flatten)]
     pub kind: NodeKind,
 }
@@ -43,6 +46,13 @@ impl Node {
         match &self.kind {
             NodeKind::Frame(f) => &f.children,
             _ => &[],
+        }
+    }
+
+    pub fn children_mut(&mut self) -> Option<&mut Vec<Node>> {
+        match &mut self.kind {
+            NodeKind::Frame(f) => Some(&mut f.children),
+            _ => None,
         }
     }
 
@@ -84,13 +94,74 @@ pub enum NodeKind {
     Image(Image),
 }
 
+/// 四角形の見た目。フレームと四角形で共通。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Shape {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Paint>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub corner_radius: f32,
+    /// 枠線。四角形の内側に描く。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border: Option<Border>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<Shadow>,
+}
+
+/// 塗り。単色または線形グラデーション。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Paint {
+    Solid(Color),
+    /// JSON では `{"linear_gradient": {...}}`。
+    LinearGradient { linear_gradient: LinearGradient },
+}
+
+impl From<Color> for Paint {
+    fn from(c: Color) -> Self {
+        Self::Solid(c)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinearGradient {
+    /// CSS と同じ向き。0 で下から上、90 で左から右。
+    pub angle: f32,
+    pub stops: Vec<GradientStop>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct GradientStop {
+    pub color: Color,
+    /// 0〜1
+    pub position: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Border {
+    pub width: f32,
+    pub color: Color,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Shadow {
+    #[serde(default)]
+    pub x: f32,
+    #[serde(default)]
+    pub y: f32,
+    #[serde(default)]
+    pub blur: f32,
+    pub color: Color,
+}
+
 /// 子要素を持てる枠。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Frame {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fill: Option<Color>,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub corner_radius: f32,
+    #[serde(flatten)]
+    pub shape: Shape,
+    /// はみ出した子要素を切り取る。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub clip: bool,
     #[serde(default)]
     pub layout: Layout,
     #[serde(default)]
@@ -154,12 +225,10 @@ pub struct Padding {
     pub left: f32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Rect {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fill: Option<Color>,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub corner_radius: f32,
+    #[serde(flatten)]
+    pub shape: Shape,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -172,18 +241,61 @@ pub struct Text {
     /// 幅に収まらないとき折り返す。
     #[serde(default)]
     pub wrap: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub align: TextAlign,
+}
+
+/// 文字の横方向の揃え。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Image {
     /// 文書からの相対パス。
     pub src: String,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub fit: ImageFit,
+}
+
+/// 画像を枠に収める方法。CSS の object-fit と同じ意味。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageFit {
+    /// 縦横比を変えて枠いっぱいに伸ばす
+    #[default]
+    Fill,
+    /// 縦横比を保って枠に収める
+    Contain,
+    /// 縦横比を保って枠を覆う（はみ出しは切り取る）
+    Cover,
 }
 
 fn default_weight() -> u16 {
     400
 }
 
+fn one() -> f32 {
+    1.0
+}
+
 fn is_zero(v: &f32) -> bool {
     *v == 0.0
+}
+
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
 }

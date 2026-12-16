@@ -87,6 +87,9 @@ impl Validator {
         if !n.x.is_finite() || !n.y.is_finite() {
             self.issue(n, "位置が数値ではありません");
         }
+        if !(0.0..=1.0).contains(&n.opacity) {
+            self.issue(n, "不透明度は 0〜1 にしてください");
+        }
 
         for axis in [Axis::Horizontal, Axis::Vertical] {
             self.sizing(n, axis, parent);
@@ -94,7 +97,7 @@ impl Validator {
 
         match &n.kind {
             NodeKind::Frame(f) => {
-                self.non_negative(n, f.corner_radius, "角丸");
+                self.shape(n, &f.shape);
                 if let Layout::Stack(s) = &f.layout {
                     self.non_negative(n, s.spacing, "間隔");
                     let p = s.padding;
@@ -107,7 +110,7 @@ impl Validator {
                     self.node(c, child_parent);
                 }
             }
-            NodeKind::Rect(r) => self.non_negative(n, r.corner_radius, "角丸"),
+            NodeKind::Rect(r) => self.shape(n, &r.shape),
             NodeKind::Text(t) => {
                 if !(t.font_size.is_finite() && t.font_size > 0.0) {
                     self.issue(n, "文字サイズは 0 より大きくしてください");
@@ -145,6 +148,31 @@ impl Validator {
         }
     }
 
+    fn shape(&mut self, n: &Node, s: &Shape) {
+        self.non_negative(n, s.corner_radius, "角丸");
+        if let Some(b) = s.border {
+            self.non_negative(n, b.width, "枠線の太さ");
+        }
+        if let Some(sh) = s.shadow {
+            self.non_negative(n, sh.blur, "影のぼかし");
+            if !sh.x.is_finite() || !sh.y.is_finite() {
+                self.issue(n, "影の位置が数値ではありません");
+            }
+        }
+        if let Some(Paint::LinearGradient { linear_gradient: g }) = &s.fill {
+            if g.stops.len() < 2 {
+                self.issue(n, "グラデーションには色を2つ以上指定してください");
+            }
+            if !g.angle.is_finite() {
+                self.issue(n, "グラデーションの角度が数値ではありません");
+            }
+            let in_order = g.stops.windows(2).all(|w| w[0].position <= w[1].position);
+            if !in_order || g.stops.iter().any(|s| !(0.0..=1.0).contains(&s.position)) {
+                self.issue(n, "グラデーションの位置は 0〜1 の範囲で、小さい順に並べてください");
+            }
+        }
+    }
+
     fn non_negative(&mut self, n: &Node, v: f32, label: &str) {
         if !(v.is_finite() && v >= 0.0) {
             self.issue(n, format!("{label}は 0 以上の数値にしてください"));
@@ -153,7 +181,7 @@ impl Validator {
 }
 
 /// Slint の識別子として使えるか。
-pub(crate) fn is_ident(s: &str) -> bool {
+pub fn is_ident(s: &str) -> bool {
     let mut chars = s.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -172,12 +200,14 @@ mod tests {
             y: 0.0,
             width,
             height: Sizing::Hug,
+            opacity: 1.0,
             kind: NodeKind::Text(Text {
                 text: "a".into(),
                 font_size: 14.0,
                 font_weight: 400,
                 color: Color::rgb(0, 0, 0),
                 wrap: false,
+                align: TextAlign::Left,
             }),
         }
     }
@@ -194,7 +224,8 @@ mod tests {
                 y: 0.0,
                 width: Sizing::Fixed(100.0),
                 height: Sizing::Fixed(100.0),
-                kind: NodeKind::Frame(Frame { fill: None, corner_radius: 0.0, layout, children }),
+                opacity: 1.0,
+                kind: NodeKind::Frame(Frame { shape: Shape::default(), clip: false, layout, children }),
             },
         }
     }
@@ -241,7 +272,7 @@ mod tests {
     #[test]
     fn rejects_hug_on_rect_and_wrap_without_width() {
         let mut rect = text("r", Sizing::Hug);
-        rect.kind = NodeKind::Rect(Rect { fill: None, corner_radius: 0.0 });
+        rect.kind = NodeKind::Rect(Rect::default());
         let mut wrapped = text("w", Sizing::Hug);
         if let NodeKind::Text(t) = &mut wrapped.kind {
             t.wrap = true;

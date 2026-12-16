@@ -77,6 +77,88 @@ impl Editor {
         self.0.move_by(&ids, dx, dy).map_err(js_err)
     }
 
+    /// まとめている途中の変更をすべて取り消す。
+    pub fn rollback(&mut self) {
+        self.0.rollback();
+    }
+
+    /// 位置と大きさの決め方を変える。`width`・`height` は保存形式と同じ JSON（`{"fixed": 10}`、`"hug"`、`"fill"`）。
+    #[wasm_bindgen(js_name = setGeometry)]
+    pub fn set_geometry(&mut self, id: &str, x: f32, y: f32, width: &str, height: &str) -> Result<(), JsError> {
+        let width = serde_json::from_str(width).map_err(js_err)?;
+        let height = serde_json::from_str(height).map_err(js_err)?;
+        self.0.set_geometry(id, sd_core::editor::Geometry { x, y, width, height }).map_err(js_err)
+    }
+
+    /// 子要素以外の値をまとめて置き換える。`json` は要素1つ分の保存形式（子要素は無視する）。
+    pub fn update(&mut self, id: &str, json: &str) -> Result<(), JsError> {
+        self.0.update(id, serde_json::from_str(json).map_err(js_err)?).map_err(js_err)
+    }
+
+    /// 要素（子要素を含む JSON）を `parent` の `index` 番目に入れる。
+    pub fn insert(&mut self, parent: &str, index: usize, json: &str) -> Result<(), JsError> {
+        self.0.insert(parent, index, serde_json::from_str(json).map_err(js_err)?).map_err(js_err)
+    }
+
+    pub fn remove(&mut self, id: &str) -> Result<(), JsError> {
+        self.0.remove(id).map_err(js_err)
+    }
+
+    /// 要素を別の親や位置へ移す。`index` は取り除いた後の並びでの番号。
+    #[wasm_bindgen(js_name = moveNode)]
+    pub fn move_node(&mut self, id: &str, parent: &str, index: usize) -> Result<(), JsError> {
+        self.0.move_node(id, parent, index).map_err(js_err)
+    }
+
+    /// 複製してすぐ後ろに置き、新しい ID を返す。
+    pub fn duplicate(&mut self, id: &str) -> Result<String, JsError> {
+        self.0.duplicate(id).map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = newId)]
+    pub fn new_id(&self, prefix: &str) -> String {
+        self.0.new_id(prefix)
+    }
+
+    /// 親の ID。最上位なら undefined。
+    #[wasm_bindgen(js_name = parentOf)]
+    pub fn parent_of(&self, id: &str) -> Option<String> {
+        self.0.parent_of(id).map(|(p, _)| p)
+    }
+
+    /// 親の中での番号。最上位なら undefined。
+    #[wasm_bindgen(js_name = indexOf)]
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        self.0.parent_of(id).map(|(_, i)| i)
+    }
+
+    #[wasm_bindgen(js_name = canUndo)]
+    pub fn can_undo(&self) -> bool {
+        self.0.can_undo()
+    }
+
+    #[wasm_bindgen(js_name = canRedo)]
+    pub fn can_redo(&self) -> bool {
+        self.0.can_redo()
+    }
+
+    /// 文書名（書き出すコンポーネント名）。
+    #[wasm_bindgen(js_name = documentName)]
+    pub fn document_name(&self) -> String {
+        self.0.document().name.clone()
+    }
+
+    /// `.slint` を生成する。`font_imports` は生成ファイルから見たフォントファイルのパス。
+    /// 書き出せない場合は、問題の一覧（改行区切り）をエラーにする。
+    #[wasm_bindgen(js_name = toSlint)]
+    pub fn to_slint(&self, asset_prefix: &str, font_imports: Vec<String>) -> Result<String, JsError> {
+        let opts = sd_core::SlintOptions { asset_prefix: asset_prefix.into(), font_imports, probe: false };
+        sd_core::to_slint(self.0.document(), &opts).map_err(|issues| {
+            let list: Vec<String> = issues.iter().map(|i| i.to_string()).collect();
+            JsError::new(&list.join("\n"))
+        })
+    }
+
     #[wasm_bindgen(js_name = setFixedWidth)]
     pub fn set_fixed_width(&mut self, id: &str, width: f32) -> Result<(), JsError> {
         self.0.set_fixed_width(id, width).map_err(js_err)
@@ -88,6 +170,12 @@ impl Editor {
 
     pub fn redo(&mut self) -> bool {
         self.0.redo()
+    }
+
+    /// 要素1つ（子要素を含む）を保存形式の JSON にする。
+    #[wasm_bindgen(js_name = nodeJson)]
+    pub fn node_json(&self, id: &str) -> Option<String> {
+        self.0.node(id).map(|n| serde_json::to_string(n).expect("Node は常に JSON にできる"))
     }
 
     /// 保存形式の JSON に書き出す。

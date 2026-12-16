@@ -92,7 +92,7 @@ mod tests {
     use super::*;
 
     fn layouter() -> Option<TextLayouter> {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../poc/assets/fonts");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
         let regular = std::fs::read(dir.join("NotoSansJP-Regular.ttf")).ok()?;
         let mut t = TextLayouter::new();
         assert!(t.register_font(regular) > 0);
