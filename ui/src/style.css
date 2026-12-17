@@ -123,3 +123,6 @@ input.invalid { border-color: #dc2626; background: #fef2f2; }
 .controls select.style-pick { flex: 0 0 46px; width: 46px; padding: 2px 4px; color: var(--muted); }
 .controls select.style-pick.linked { flex: 1 1 auto; width: auto; max-width: 100%; padding: 2px 6px; }
 select.style-pick.linked { color: #6d28d9; background: #f5f3ff; border-color: #c4b5fd; }
+.font-file { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 6px; min-height: 24px; }
+.font-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.font-file > .muted { font-size: 11px; max-width: 110px; }

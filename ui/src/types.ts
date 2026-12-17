@@ -143,8 +143,17 @@ export interface Doc {
   version: number;
   name: string;
   font_family?: string;
+  /** 利用者が加えたフォントファイル（文書からの相対パス） */
+  fonts?: string[];
   styles?: Styles;
   root: FrameNode;
+}
+
+/** 文書の名前とフォント（中核の documentInfo / setInfo の形）。 */
+export interface DocInfo {
+  name: string;
+  font_family: string | null;
+  fonts: string[];
 }
 
 export const isFixed = (s: Sizing): s is { fixed: number } => typeof s === "object";

@@ -54,11 +54,12 @@ impl std::fmt::Display for ImportError {
 impl std::error::Error for ImportError {}
 
 /// 生成したコード `out` の後ろにデザイン情報を付ける。
-/// 画像のパスは、書き出したファイルからの相対パスに直して入れる（`asset_prefix` を前に付ける）。
+/// 画像とフォントのパスは、書き出したファイルからの相対パスに直して入れる（`asset_prefix` を前に付ける）。
 pub(crate) fn append(out: &mut String, doc: &Document, asset_prefix: &str) {
     let mut doc = doc.clone();
     if !asset_prefix.is_empty() {
         prefix_images(&mut doc.root, asset_prefix);
+        doc.fonts.iter_mut().for_each(|f| *f = format!("{asset_prefix}{f}"));
     }
     if !out.ends_with('\n') {
         out.push('\n');
@@ -141,7 +142,7 @@ mod tests {
     use super::*;
     use crate::{SlintOptions, from_json, to_slint};
 
-    const DOC: &str = r##"{ "version": 1, "name": "Page",
+    const DOC: &str = r##"{ "version": 1, "name": "Page", "font_family": "My Font", "fonts": ["fonts/my.ttf"],
         "root": { "id": "page", "name": "画面", "width": {"fixed": 200}, "height": {"fixed": 100}, "type": "frame",
           "children": [
             { "id": "pic", "name": "写真", "width": {"fixed": 10}, "height": {"fixed": 10}, "type": "image",
@@ -172,7 +173,9 @@ mod tests {
         let doc = from_json(DOC).unwrap();
         let out = export(&doc, "../");
         assert!(out.contains("@image-url(\"../images/a.png\")"));
+        assert!(out.contains("import \"../fonts/my.ttf\";"), "{out}");
         let back = from_slint(&out).unwrap().doc;
+        assert_eq!(back.fonts, ["../fonts/my.ttf"]);
         let NodeKind::Image(img) = &back.root.children()[0].kind else { panic!() };
         assert_eq!(img.src, "../images/a.png");
     }

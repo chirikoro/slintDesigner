@@ -1,9 +1,8 @@
 // エディタの起動と、ツールバー・キーボード操作・要素の追加。
 
 import init, { Editor, TextLayouter, checkPath, newWidget, widgetPart } from "./wasm/sd_wasm.js";
-import { assets, registerFonts, widgets } from "./render/canvas.js";
-import regularUrl from "../../fonts/NotoSansJP-Regular.ttf?url";
-import boldUrl from "../../fonts/NotoSansJP-Bold.ttf?url";
+import { assets, widgets } from "./render/canvas.js";
+import { DEFAULT_FONT, Fonts } from "./fonts";
 import { Canvas } from "./canvas";
 import { Inspector } from "./inspector";
 import { Layers } from "./layers";
@@ -12,12 +11,10 @@ import { platform } from "./platform";
 import { Store } from "./store";
 import { children, type ImageNode, type Node, type WidgetKind } from "./types";
 
-const FAMILY = "Noto Sans JP";
-
 const NEW_DOCUMENT = {
   version: 1,
   name: "Screen",
-  font_family: FAMILY,
+  font_family: DEFAULT_FONT,
   root: { id: "page", width: { fixed: 480 }, height: { fixed: 360 }, type: "frame", fill: "#ffffff", children: [] },
 };
 
@@ -32,43 +29,47 @@ function toast(message: string, kind: "error" | "info" | "warn" = "error") {
   (toast as { timer?: number }).timer = window.setTimeout(() => (t.hidden = true), kind === "info" ? 2500 : 6000);
 }
 
-async function loadFonts() {
-  for (const [url, weight] of [
-    [regularUrl, "400"],
-    [boldUrl, "700"],
-  ]) {
-    const face = new FontFace(FAMILY, `url(${url})`, { weight });
-    document.fonts.add(face);
-    // WebKit は使われるまで読み込まないので、描く前に読み込んでおく（文字の大きさを正しく測るため）
-    await face.load();
-  }
-}
-
 async function start() {
   await init();
   widgets.part = widgetPart;
   widgets.checkPath = checkPath();
-  await loadFonts();
   const layouter = new TextLayouter();
-  await registerFonts(layouter, [regularUrl, boldUrl]);
-
   const store = new Store(new Editor(JSON.stringify(NEW_DOCUMENT)), (m) => toast(m));
   assets.url = (src: string) => platform.assetUrl(src, store.base);
+  const fonts = new Fonts(layouter, assets.url);
+  await fonts.ensure(store.doc);
 
   const canvas = new Canvas(store, layouter, $("#stage"), $("#page-host"), $("#overlay"));
   new Layers(store, $("#layers"));
   const stylesPanel = new StylesPanel(store, $("#styles"), { info: (m) => toast(m, "info"), warn: (m) => toast(m, "warn") });
-  const inspector = new Inspector(store, canvas, $("#inspector"), {
+  const inspector = new Inspector(store, canvas, fonts, $("#inspector"), {
     pickImage: () => pickImage(),
+    pickFont: () => platform.pickFont(store.base),
     notify: (m) => toast(m, "warn"),
     info: (m) => toast(m, "info"),
     focusStyle: (id) => stylesPanel.focus(id),
   });
   store.subscribe((what) => {
-    if (what === "doc") canvas.render();
-    else canvas.drawOverlay();
+    if (what === "doc") {
+      canvas.render();
+      void syncFonts();
+    } else canvas.drawOverlay();
     updateToolbar();
   });
+
+  /** 文書で使うフォントがまだなら読み込み、読み込んだら描き直す（文字の幅が変わるため）。 */
+  async function syncFonts() {
+    const errors: string[] = [];
+    try {
+      if (await fonts.ensure(store.doc, errors)) {
+        canvas.render();
+        if (!store.primary) inspector.render(); // 加えたフォントの書体名を一覧に出す
+      }
+    } catch (e) {
+      errors.push(e instanceof Error ? e.message : String(e));
+    }
+    if (errors.length) toast(errors.join("\n"), "warn");
+  }
 
   // --- 操作 ---
 
@@ -109,7 +110,7 @@ async function start() {
         const saved = await platform.saveDocument(store.editor.toJson(), store.path, saveAs, store.base);
         if (!saved) return;
         const { path, moved_images } = saved;
-        // 保存先のフォルダが変わると、画像の相対パスも変わる。保存したファイルと同じ値にそろえる
+        // 保存先のフォルダが変わると、画像とフォントの相対パスも変わる。保存したファイルと同じ値にそろえる
         if (moved_images.length) {
           const moved = new Map(moved_images);
           const images: ImageNode[] = [];
@@ -123,6 +124,9 @@ async function start() {
               const src = moved.get(n.src);
               if (src !== undefined) ed.update(n.id, JSON.stringify({ ...n, src }));
             }
+            const info = JSON.parse(ed.documentInfo());
+            info.fonts = info.fonts.map((f: string) => moved.get(f) ?? f);
+            ed.setInfo(JSON.stringify(info));
           });
         }
         store.path = path;

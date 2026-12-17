@@ -4,7 +4,7 @@
 //! 文書全体を複製・書き出しせず、ID から要素へ直接たどって必要な値だけを変える。
 //! ドラッグのように連続する変更は `begin`〜`commit` で1つの Undo 単位にまとめる。
 
-use crate::model::{Document, Node, NodeKind, Sizing, Styles};
+use crate::model::{DocInfo, Document, Node, NodeKind, Sizing, Styles};
 use crate::style;
 use crate::validate::{Issue, validate};
 use std::collections::{HashMap, HashSet};
@@ -61,6 +61,11 @@ enum Change {
         before: Box<Styles>,
         after: Box<Styles>,
     },
+    /// 文書の名前とフォント。
+    Info {
+        before: Box<DocInfo>,
+        after: Box<DocInfo>,
+    },
 }
 
 impl Change {
@@ -71,6 +76,7 @@ impl Change {
             Self::Insert { parent, index, node } => Self::Remove { parent, index, node },
             Self::Remove { parent, index, node } => Self::Insert { parent, index, node },
             Self::Styles { before, after } => Self::Styles { before: after, after: before },
+            Self::Info { before, after } => Self::Info { before: after, after: before },
         }
     }
 
@@ -241,6 +247,10 @@ impl Editor {
                 *after = a.clone();
                 true
             }
+            (Some(Change::Info { after, .. }), Change::Info { after: a, .. }) => {
+                *after = a.clone();
+                true
+            }
             _ => false,
         };
         if !merged {
@@ -364,6 +374,23 @@ impl Editor {
             let before = Box::new(self.doc.styles.clone());
             self.change_checked(Change::Styles { before, after: Box::new(styles.clone()) })
         })();
+        match (&result, auto) {
+            (Err(_), true) => self.rollback(),
+            (Ok(()), true) => self.commit(),
+            _ => {}
+        }
+        result
+    }
+
+    /// 文書の名前とフォントを変える（1回の Undo 単位）。
+    pub fn set_info(&mut self, info: DocInfo) -> Result<(), EditError> {
+        let before = Box::new(self.doc.info());
+        if *before == info {
+            return Ok(());
+        }
+        let auto = self.open.is_none();
+        self.begin();
+        let result = self.change_checked(Change::Info { before, after: Box::new(info) });
         match (&result, auto) {
             (Err(_), true) => self.rollback(),
             (Ok(()), true) => self.commit(),
@@ -515,13 +542,14 @@ impl Editor {
                 p.children_mut().expect("親はフレーム").remove(*index);
             }
             Change::Styles { after, .. } => self.doc.styles = (**after).clone(),
+            Change::Info { after, .. } => self.doc.set_info((**after).clone()),
         }
         if change.is_structural() {
             self.reindex();
         }
         // 共有スタイルの値を、使っている要素に書き写す（位置と大きさの変更はスタイルに関わらない）
         match change {
-            Change::Geometry { .. } | Change::Remove { .. } => {}
+            Change::Geometry { .. } | Change::Remove { .. } | Change::Info { .. } => {}
             Change::Props { id, .. } => {
                 let styles = std::mem::take(&mut self.doc.styles);
                 style::apply(self.node_mut(id).expect("記録した要素はある"), &styles);
@@ -769,6 +797,31 @@ mod tests {
         assert_eq!((fill(&e, "a"), fill(&e, "b")), (r##""#ff0000""##.into(), r##""#ff0000""##.into()));
         assert!(e.undo());
         assert_eq!(fill(&e, "b"), r##""#2563eb""##);
+    }
+
+    #[test]
+    fn set_info_changes_name_and_fonts_with_undo() {
+        let mut e = styled();
+        let before = e.document().info();
+        let info = DocInfo {
+            name: "Settings".into(),
+            font_family: Some("My Font".into()),
+            fonts: vec!["f.ttf".into()],
+        };
+        e.set_info(info.clone()).unwrap();
+        assert_eq!(e.document().info(), info);
+        assert!(e.undo());
+        assert_eq!(e.document().info(), before);
+        // Slint の名前として使えない名前や、同じフォントファイルの重複は受け付けない
+        for bad in [
+            DocInfo { name: "設定".into(), ..before.clone() },
+            DocInfo { fonts: vec!["f.ttf".into(), "f.ttf".into()], ..before.clone() },
+            DocInfo { font_family: Some(" ".into()), ..before.clone() },
+        ] {
+            assert!(e.set_info(bad).is_err());
+            assert_eq!(e.document().info(), before);
+        }
+        assert!(!e.can_redo() || e.redo());
     }
 
     #[test]

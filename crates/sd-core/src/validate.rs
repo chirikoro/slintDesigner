@@ -99,6 +99,17 @@ pub fn validate(doc: &Document) -> Vec<Issue> {
     if !is_ident(&doc.name) {
         v.doc_issue(format!("コンポーネント名 {:?} は Slint の名前として使えません", doc.name));
     }
+    if doc.font_family.as_deref().is_some_and(|f| f.trim().is_empty()) {
+        v.doc_issue("フォント名が空です".into());
+    }
+    let mut fonts = HashSet::new();
+    for f in &doc.fonts {
+        if f.trim().is_empty() {
+            v.doc_issue("フォントファイルの場所が空です".into());
+        } else if !fonts.insert(f) {
+            v.doc_issue(format!("フォントファイル {f:?} が2回加えられています"));
+        }
+    }
     if !matches!(doc.root.kind, NodeKind::Frame(_)) {
         v.issue(&doc.root, "最上位の要素はフレームにしてください");
     }
@@ -441,6 +452,7 @@ mod tests {
             version: FORMAT_VERSION,
             name: "Page".into(),
             font_family: None,
+            fonts: Vec::new(),
             styles: Styles::default(),
             root: Node {
                 id: "page".into(),

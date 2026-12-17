@@ -319,6 +319,7 @@ mod tests {
             version: FORMAT_VERSION,
             name: "W".into(),
             font_family: None,
+            fonts: Vec::new(),
             styles: Default::default(),
             root,
         };

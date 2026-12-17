@@ -106,16 +106,10 @@ pub fn generate(design: &Path, probe: bool) -> Result<Generated, String> {
         .unwrap_or_default();
     let out_dir = design_dir.join("..").join("out");
 
-    // リポジトリ直下の fonts/ にあるフォントを読み込む（デザインは poc/fixtures/、生成先は poc/out/）
-    let mut font_imports: Vec<String> = std::fs::read_dir(design_dir.join("../../fonts"))
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".ttf") || n.ends_with(".otf"))
-        .map(|n| format!("../../fonts/{n}"))
-        .collect();
-    font_imports.sort();
+    // 文書で選んだ同梱フォントを、リポジトリ直下の fonts/ から読み込む（デザインは poc/fixtures/、生成先は poc/out/）
+    let font_imports: Vec<String> = sd_core::bundled_font(sd_core::fonts::font_family(&doc))
+        .map(|f| f.files.iter().map(|n| format!("../../fonts/{n}")).collect())
+        .unwrap_or_default();
 
     // out/ から見たデザインのフォルダ。画像パスはデザインからの相対なので、これを前に付ける。
     let opts = sd_core::SlintOptions {

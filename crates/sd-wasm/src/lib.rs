@@ -14,10 +14,11 @@ impl TextLayouter {
         Self(sd_core::TextLayouter::new())
     }
 
-    /// フォントファイルの中身を登録する。登録できた書体の数を返す。
+    /// フォントファイルの中身を登録する。入っていた書体を
+    /// `[{ "family": 書体名, "weight": 太さ, "italic": 斜体か }]` の JSON で返す（フォントでなければ空）。
     #[wasm_bindgen(js_name = registerFont)]
-    pub fn register_font(&mut self, data: Vec<u8>) -> usize {
-        self.0.register_font(data)
+    pub fn register_font(&mut self, data: Vec<u8>) -> String {
+        serde_json::to_string(&self.0.register_font(data)).expect("書体の一覧は JSON にできる")
     }
 
     /// 文字列を行に分ける。`wrap_width` を省くと折り返さない。
@@ -162,6 +163,18 @@ impl Editor {
         self.0.document().name.clone()
     }
 
+    /// 文書の名前とフォント（`{ "name", "font_family", "fonts" }` の JSON）。
+    #[wasm_bindgen(js_name = documentInfo)]
+    pub fn document_info(&self) -> String {
+        serde_json::to_string(&self.0.document().info()).expect("文書の設定は JSON にできる")
+    }
+
+    /// 文書の名前とフォントを変える。`json` は `documentInfo` と同じ形。
+    #[wasm_bindgen(js_name = setInfo)]
+    pub fn set_info(&mut self, json: &str) -> Result<(), JsError> {
+        self.0.set_info(serde_json::from_str(json).map_err(js_err)?).map_err(js_err)
+    }
+
     /// `.slint` を生成する。`font_imports` は生成ファイルから見たフォントファイルのパス。
     /// 書き出せない場合は、問題の一覧（改行区切り）をエラーにする。
     #[wasm_bindgen(js_name = toSlint)]
@@ -259,6 +272,18 @@ pub fn expose_targets(node_json: &str) -> Result<String, JsError> {
 #[wasm_bindgen(js_name = isExposeName)]
 pub fn is_expose_name(name: &str) -> bool {
     sd_core::validate::is_expose_name(name)
+}
+
+/// 文書名（書き出すコンポーネント名）として使えるか。
+#[wasm_bindgen(js_name = isComponentName)]
+pub fn is_component_name(name: &str) -> bool {
+    sd_core::validate::is_ident(name)
+}
+
+/// 同梱しているフォント（`[{ "family", "label", "files", "license" }]` の JSON）。
+#[wasm_bindgen(js_name = bundledFonts)]
+pub fn bundled_fonts() -> String {
+    serde_json::to_string(sd_core::BUNDLED_FONTS).expect("フォントの一覧は JSON にできる")
 }
 
 /// 共有スタイルの名前として使えるか（重複は確かめない）。

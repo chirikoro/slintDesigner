@@ -4,7 +4,8 @@
 import type { Canvas } from "./canvas";
 import { colorInput, gradientRows, h, numberInput, splitColor, type El } from "./controls";
 import { widgets } from "./render/canvas.js";
-import { exposeTargets, isExposeName } from "./wasm/sd_wasm.js";
+import { exposeTargets, isComponentName, isExposeName } from "./wasm/sd_wasm.js";
+import { DEFAULT_FONT, type Fonts } from "./fonts";
 import { propsOf, type Store } from "./store";
 import { newStyleId } from "./styles";
 import {
@@ -13,6 +14,7 @@ import {
   children,
   type Color,
   type ColorStyle,
+  type DocInfo,
   type Expose,
   type ExposeOption,
   type ExposeTarget,
@@ -94,9 +96,11 @@ export class Inspector {
   constructor(
     private store: Store,
     private canvas: Canvas,
+    private fonts: Fonts,
     private root: El,
     private platform: {
       pickImage(): Promise<string | null>;
+      pickFont(): Promise<string | null>;
       notify(message: string): void;
       info(message: string): void;
       /** 共有スタイルの一覧で、そのスタイルの名前の欄を選ぶ。 */
@@ -123,6 +127,7 @@ export class Inspector {
     if (!n) {
       this.root.replaceChildren(
         h("div", { class: "empty" }, "要素を選ぶと、ここで見た目を調整できます。", h("br"), "ページ全体の大きさは、背景をクリックして選びます。"),
+        this.documentSettings(),
       );
       return;
     }
@@ -134,6 +139,101 @@ export class Inspector {
     if (n.type === "widget") parts.push(this.widgetValues(n), this.widgetLook(n));
     parts.push(this.store.parent(n.id) ? this.expose(n) : this.exposeList());
     this.root.replaceChildren(...parts);
+  }
+
+  // --- 文書全体の設定 ---
+
+  /** 要素を選んでいないときに出す、文書の名前とフォント。 */
+  private documentSettings(): El {
+    const info = (): DocInfo => JSON.parse(this.store.editor.documentInfo());
+    const set = (change: Partial<DocInfo>) =>
+      this.store.edit((ed) => ed.setInfo(JSON.stringify({ ...info(), ...change })));
+    const { name: docName, font_family, fonts } = info();
+
+    const name = h("input", {
+      type: "text",
+      value: docName,
+      spellcheck: false,
+      title: "書き出すときのコンポーネント名。アプリ側のコードはこの名前で画面を使います",
+    });
+    name.addEventListener("input", () => name.classList.toggle("invalid", !isComponentName(name.value.trim())));
+    name.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") name.blur();
+    });
+    name.addEventListener("change", () => {
+      const next = name.value.trim();
+      if (next === docName) return;
+      if (set({ name: next })) {
+        this.platform.notify(`文書名を「${docName}」から「${next}」に変えました。アプリ側のコードも合わせて直してください。`);
+      } else {
+        name.value = docName; // 使えない名前だった（理由は中核の検証が知らせる）
+        name.classList.remove("invalid");
+      }
+    });
+
+    // フォント: 同梱の書体と、加えたフォントファイルに入っていた書体から選ぶ
+    const current = font_family ?? DEFAULT_FONT;
+    const options = this.fonts.bundled.map((b) => ({ value: b.family, label: b.label }));
+    for (const src of fonts) {
+      for (const family of this.fonts.familiesOf(src)) {
+        if (!options.some((o) => o.value === family)) options.push({ value: family, label: `${family}（追加）` });
+      }
+    }
+    if (!options.some((o) => o.value === current)) options.push({ value: current, label: `${current}（見つかりません）` });
+    const select = h("select", {}, ...options.map((o) => h("option", { value: o.value, selected: o.value === current }, o.label)));
+    select.addEventListener("change", () => {
+      if (!set({ font_family: select.value })) select.value = current;
+    });
+
+    const files = fonts.map((src) => {
+      const families = this.fonts.familiesOf(src);
+      const remove = h("button", { class: "link", title: "このフォントファイルを文書から外す（ファイルは消しません）" }, "外す");
+      remove.addEventListener("click", () => {
+        const rest = info().fonts.filter((f) => f !== src);
+        const lost =
+          families.includes(current) &&
+          !this.fonts.bundled.some((b) => b.family === current) &&
+          !rest.some((f) => this.fonts.familiesOf(f).includes(current));
+        if (set({ fonts: rest, ...(lost ? { font_family: DEFAULT_FONT } : {}) }) && lost) {
+          this.platform.info(`「${current}」を使えなくなったので、フォントを ${DEFAULT_FONT} に戻しました`);
+        }
+      });
+      return h(
+        "div",
+        { class: "font-file", title: src },
+        h("span", {}, families.join(", ") || "（読み込み中）"),
+        h("span", { class: "muted" }, src.slice(src.lastIndexOf("/") + 1)),
+        remove,
+      );
+    });
+
+    const add = h("button", { title: "手持ちの .ttf / .otf を文書に加えて、その書体を使う" }, "フォントファイルを追加…");
+    add.addEventListener("click", async () => {
+      try {
+        const src = await this.platform.pickFont();
+        if (!src) return;
+        const families = await this.fonts.loadUser(src);
+        const now = info().fonts;
+        set({ fonts: now.includes(src) ? now : [...now, src], font_family: families[0] });
+      } catch (e) {
+        this.platform.notify(e instanceof Error ? e.message : String(e));
+      }
+    });
+
+    return h(
+      "section",
+      {},
+      h("h3", {}, "文書"),
+      this.row("名前", name),
+      this.row("フォント", select),
+      h(
+        "p",
+        { class: "hint" },
+        "画面のすべての文字に使います。同梱の書体は、書き出すと .slint の隣の fonts/ に置きます。追加したフォントは、文書のフォルダから読み込みます。",
+      ),
+      ...files,
+      add,
+    );
   }
 
   // --- 変更の送り方 ---

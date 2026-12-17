@@ -16,7 +16,7 @@ export interface Opened {
 
 export interface Saved {
   path: string;
-  /** 保存先のフォルダが変わったため、画像の相対パスを直したもの（[元, 新]）。 */
+  /** 保存先のフォルダが変わったため、画像とフォントの相対パスを直したもの（[元, 新]）。 */
   moved_images: [string, string][];
 }
 
@@ -32,7 +32,9 @@ export interface Platform {
   exportSlint(json: string, docPath: string | null): Promise<string | null>;
   /** 画像を選び、文書からの相対パスを返す。 */
   pickImage(docPath: string | null): Promise<string | null>;
-  /** 画像の src を、キャンバスで読める URL にする。 */
+  /** フォントファイルを選び、文書からの相対パスを返す。 */
+  pickFont(docPath: string | null): Promise<string | null>;
+  /** 画像やフォントの src を、キャンバスで読める URL にする。 */
   assetUrl(src: string, docPath: string | null): string;
   /** 本物の Slint で表示する。問題があれば、その一覧を返す。 */
   preview(json: string, docPath: string | null): Promise<string[]>;
@@ -56,6 +58,10 @@ class TauriPlatform implements Platform {
   async pickImage(docPath: string | null) {
     if (!docPath) throw new Error("画像を使う前に、文書を保存してください（画像は文書からの相対パスで持ちます）");
     return invoke<string | null>("pick_image", { docPath });
+  }
+  async pickFont(docPath: string | null) {
+    if (!docPath) throw new Error("フォントを加える前に、文書を保存してください（フォントは文書からの相対パスで持ちます）");
+    return invoke<string | null>("pick_font", { docPath });
   }
   assetUrl(src: string, docPath: string | null) {
     return docPath ? convertFileSrc(`${dirname(docPath)}/${src}`) : src;
@@ -97,6 +103,9 @@ class BrowserPlatform implements Platform {
   }
   async pickImage() {
     return prompt("画像のパス（poc/fixtures/ からの相対パス）", "../assets/sample.png");
+  }
+  async pickFont() {
+    return prompt("フォントファイルのパス（poc/fixtures/ からの相対パス）", "../../fonts/ZenMaruGothic-Regular.ttf");
   }
   assetUrl(src: string) {
     return new URL(src, `${location.origin}/@fs${__REPO_ROOT__}/poc/fixtures/`).href;

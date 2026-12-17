@@ -55,6 +55,10 @@ pub fn to_slint(doc: &Document, opts: &SlintOptions) -> Result<String, Vec<Issue
     for font in &opts.font_imports {
         w.line(&format!("import {};", string_lit(font)));
     }
+    // 利用者が加えたフォントは、画像と同じく文書からの相対パス
+    for font in &doc.fonts {
+        w.line(&format!("import {};", string_lit(&format!("{}{font}", opts.asset_prefix))));
+    }
     w.line("");
     w.styles_global(&doc.name);
 

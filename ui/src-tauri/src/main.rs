@@ -13,12 +13,27 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
-/// 文書で使うフォント。書き出し先とプレビューにも同じファイルを置く。
-const FONTS: &[(&str, &[u8])] = &[
-    ("NotoSansJP-Regular.ttf", include_bytes!("../../../fonts/NotoSansJP-Regular.ttf")),
-    ("NotoSansJP-Bold.ttf", include_bytes!("../../../fonts/NotoSansJP-Bold.ttf")),
+/// 同梱フォントのファイル（ライセンスを含む）。どの書体がどのファイルかは `sd_core::BUNDLED_FONTS`。
+/// 書き出し先とプレビューには、文書で選んだ書体のファイルだけを置く。
+macro_rules! font_files {
+    ($($name:literal),* $(,)?) => {
+        &[$(($name, include_bytes!(concat!("../../../fonts/", $name)))),*]
+    };
+}
+const FONT_FILES: &[(&str, &[u8])] = font_files![
+    "NotoSansJP-Regular.ttf",
+    "NotoSansJP-Bold.ttf",
+    "OFL.txt",
+    "BIZUDPGothic-Regular.ttf",
+    "BIZUDPGothic-Bold.ttf",
+    "OFL-BIZUDPGothic.txt",
+    "BIZUDPMincho-Regular.ttf",
+    "BIZUDPMincho-Bold.ttf",
+    "OFL-BIZUDPMincho.txt",
+    "ZenMaruGothic-Regular.ttf",
+    "ZenMaruGothic-Bold.ttf",
+    "OFL-ZenMaruGothic.txt",
 ];
-const FONT_LICENSE: (&str, &[u8]) = ("OFL.txt", include_bytes!("../../../fonts/OFL.txt"));
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -71,7 +86,7 @@ async fn open_document(app: AppHandle) -> Result<Option<Opened>> {
 #[derive(Serialize)]
 struct Saved {
     path: String,
-    /// 保存先のフォルダが基準のファイルと違うため、画像の相対パスを直したもの（[元, 新]）
+    /// 保存先のフォルダが基準のファイルと違うため、画像とフォントの相対パスを直したもの（[元, 新]）
     moved_images: Vec<(String, String)>,
 }
 
@@ -111,6 +126,11 @@ async fn save_document(
     if let Some(from) = base_dir.as_deref().filter(|d| *d != dir) {
         let mut doc = parse(&json)?;
         rebase_images(&mut doc.root, from, dir, &mut moved_images);
+        for font in &mut doc.fonts {
+            if let Some(new) = rebase(font, from, dir) {
+                moved_images.push((std::mem::replace(font, new.clone()), new));
+            }
+        }
         if !moved_images.is_empty() {
             json = sd_core::to_json(&doc);
         }
@@ -169,19 +189,29 @@ fn has_images(n: &sd_core::Node) -> bool {
     matches!(n.kind, sd_core::NodeKind::Image(_)) || n.children().iter().any(has_images)
 }
 
-fn write_fonts(dir: &Path) -> Result<Vec<PathBuf>> {
+/// 文書で選んだ同梱フォントのファイルとライセンスを `dir` に置き、フォントファイルの名前を返す。
+/// 利用者が加えたフォントを選んでいるなら、何も置かない（そのファイルは文書から参照する）。
+fn write_fonts(dir: &Path, doc: &Document) -> Result<Vec<&'static str>> {
+    let Some(font) = sd_core::bundled_font(sd_core::fonts::font_family(doc)) else {
+        return Ok(Vec::new());
+    };
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut paths = Vec::new();
-    for (name, data) in FONTS.iter().chain([&FONT_LICENSE]) {
+    for name in font.files.iter().chain([&font.license]) {
+        let data = bundled_file(name)?;
         let p = dir.join(name);
-        if std::fs::read(&p).ok().as_deref() != Some(*data) {
+        if std::fs::read(&p).ok().as_deref() != Some(data) {
             std::fs::write(&p, data).map_err(|e| format!("{}: {e}", p.display()))?;
         }
-        if name.ends_with(".ttf") {
-            paths.push(p);
-        }
     }
-    Ok(paths)
+    Ok(font.files.to_vec())
+}
+
+fn bundled_file(name: &str) -> Result<&'static [u8]> {
+    FONT_FILES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, d)| *d)
+        .ok_or_else(|| format!("同梱フォント {name} がありません"))
 }
 
 /// `.slint` を書き出す。フォントは書き出し先の fonts/ に置き、画像は文書からの相対パスで参照する。
@@ -189,11 +219,8 @@ fn write_fonts(dir: &Path) -> Result<Vec<PathBuf>> {
 async fn export_slint(app: AppHandle, json: String, doc_path: Option<String>) -> Result<Option<String>> {
     let doc = parse(&json)?;
     let doc_dir = doc_path.as_deref().map(|p| Path::new(p).parent().unwrap_or(Path::new("/")).to_path_buf());
-    if doc_dir.is_none() && has_images(&doc.root) {
-        return Err(
-            "画像を含む文書は、先に保存してから書き出してください（画像の場所を文書の場所から決めるため）"
-                .into(),
-        );
+    if doc_dir.is_none() && (has_images(&doc.root) || !doc.fonts.is_empty()) {
+        return Err("画像やフォントを加えた文書は、先に保存してから書き出してください（ファイルの場所を文書の場所から決めるため）".into());
     }
     // 先に検証して、書き出せないなら保存先を尋ねない
     sd_core::to_slint(&doc, &SlintOptions::default()).map_err(issues_text)?;
@@ -207,10 +234,10 @@ async fn export_slint(app: AppHandle, json: String, doc_path: Option<String>) ->
     let out = file.into_path().map_err(err)?;
     let out_dir = out.parent().ok_or("書き出し先のフォルダがありません")?;
 
-    write_fonts(&out_dir.join("fonts"))?;
+    let fonts = write_fonts(&out_dir.join("fonts"), &doc)?;
     let opts = SlintOptions {
         asset_prefix: doc_dir.as_deref().map(|d| relative_dir(out_dir, d)).unwrap_or_default(),
-        font_imports: FONTS.iter().map(|(name, _)| format!("fonts/{name}")).collect(),
+        font_imports: fonts.iter().map(|name| format!("fonts/{name}")).collect(),
         probe: false,
         preview_window: false,
         embed_design: true,
@@ -223,29 +250,43 @@ async fn export_slint(app: AppHandle, json: String, doc_path: Option<String>) ->
 /// 画像を選ぶ。文書のフォルダの外にあれば、文書のフォルダの images/ に写す。文書からの相対パスを返す。
 #[tauri::command]
 async fn pick_image(app: AppHandle, doc_path: String) -> Result<Option<String>> {
-    let Some(file) =
-        app.dialog().file().add_filter("画像", &["png", "jpg", "jpeg", "svg"]).blocking_pick_file()
-    else {
+    pick_asset(&app, &doc_path, "画像", &["png", "jpg", "jpeg", "svg"], "images")
+}
+
+/// フォントファイルを選ぶ。文書のフォルダの外にあれば、文書のフォルダの fonts/ に写す。文書からの相対パスを返す。
+#[tauri::command]
+async fn pick_font(app: AppHandle, doc_path: String) -> Result<Option<String>> {
+    pick_asset(&app, &doc_path, "フォント", &["ttf", "otf", "ttc"], "fonts")
+}
+
+fn pick_asset(
+    app: &AppHandle,
+    doc_path: &str,
+    kind: &str,
+    exts: &[&str],
+    folder: &str,
+) -> Result<Option<String>> {
+    let Some(file) = app.dialog().file().add_filter(kind, exts).blocking_pick_file() else {
         return Ok(None);
     };
     let src = file.into_path().map_err(err)?;
-    let doc_dir = Path::new(&doc_path).parent().ok_or("文書のフォルダがありません")?;
+    let doc_dir = Path::new(doc_path).parent().ok_or("文書のフォルダがありません")?;
     if let Ok(rel) = src.strip_prefix(doc_dir) {
         return Ok(Some(rel.to_string_lossy().replace('\\', "/")));
     }
-    let images = doc_dir.join("images");
-    std::fs::create_dir_all(&images).map_err(|e| format!("{}: {e}", images.display()))?;
+    let dir = doc_dir.join(folder);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let name = src.file_name().ok_or("ファイル名がありません")?.to_string_lossy().into_owned();
     let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
-    let mut dest = images.join(&name);
+    let mut dest = dir.join(&name);
     for n in 2.. {
         if !dest.exists() || std::fs::read(&dest).ok() == std::fs::read(&src).ok() {
             break;
         }
-        dest = images.join(format!("{stem}-{n}.{ext}"));
+        dest = dir.join(format!("{stem}-{n}.{ext}"));
     }
     std::fs::copy(&src, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-    Ok(Some(format!("images/{}", dest.file_name().unwrap().to_string_lossy())))
+    Ok(Some(format!("{folder}/{}", dest.file_name().unwrap().to_string_lossy())))
 }
 
 /// プレビュー用のプロセス（sd-preview）とのつながり。
@@ -306,10 +347,10 @@ async fn preview(
 ) -> Result<Vec<String>> {
     let doc = parse(&json)?;
     let font_dir = app.path().app_cache_dir().map_err(err)?.join("fonts");
-    let fonts = write_fonts(&font_dir)?;
+    let fonts = write_fonts(&font_dir, &doc)?;
     let opts = SlintOptions {
         asset_prefix: String::new(),
-        font_imports: fonts.iter().map(|p| p.display().to_string()).collect(),
+        font_imports: fonts.iter().map(|name| font_dir.join(name).display().to_string()).collect(),
         probe: false,
         preview_window: true,
         embed_design: false,
@@ -345,6 +386,7 @@ fn main() {
             save_document,
             export_slint,
             pick_image,
+            pick_font,
             preview
         ])
         .run(tauri::generate_context!())
@@ -353,7 +395,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{rebase, relative_dir};
+    use super::{FONT_FILES, rebase, relative_dir};
     use std::path::Path;
 
     #[test]
@@ -361,6 +403,15 @@ mod tests {
         assert_eq!(relative_dir(Path::new("/a/b"), Path::new("/a/b")), "");
         assert_eq!(relative_dir(Path::new("/a/b/out"), Path::new("/a/b")), "../");
         assert_eq!(relative_dir(Path::new("/a/x"), Path::new("/a/b/c")), "../b/c/");
+    }
+
+    #[test]
+    fn every_bundled_font_file_is_built_in() {
+        for f in sd_core::BUNDLED_FONTS {
+            for name in f.files.iter().chain([&f.license]) {
+                assert!(FONT_FILES.iter().any(|(n, _)| n == name), "{name}");
+            }
+        }
     }
 
     #[test]

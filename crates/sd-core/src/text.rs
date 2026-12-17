@@ -14,6 +14,17 @@ use parley::style::{FontFamily, FontStyle, FontWeight, OverflowWrap, TextWrapMod
 use parley::{FontContext, LayoutContext, StyleProperty};
 use std::sync::Arc;
 
+/// フォントファイルに入っていた書体1つ。
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct FontFace {
+    /// 書体名（.slint の font-family に書く名前）
+    pub family: String,
+    /// 太さ（100〜900）
+    pub weight: u16,
+    /// 斜体か
+    pub italic: bool,
+}
+
 /// 文字の組み方を求める。登録したフォントだけを使い、端末のフォントは使わない
 /// （どの端末でも同じ結果にするため）。
 pub struct TextLayouter {
@@ -36,14 +47,21 @@ impl TextLayouter {
         }
     }
 
-    /// フォントファイル（TTF/OTF）の中身を登録する。登録できた書体の数を返す。
-    pub fn register_font(&mut self, data: Vec<u8>) -> usize {
-        self.fonts
-            .collection
-            .register_fonts(Blob::new(Arc::new(data)), None)
-            .iter()
-            .map(|(_, faces)| faces.len())
-            .sum()
+    /// フォントファイル（TTF/OTF/TTC）の中身を登録する。入っていた書体を返す（フォントでなければ空）。
+    pub fn register_font(&mut self, data: Vec<u8>) -> Vec<FontFace> {
+        let found = self.fonts.collection.register_fonts(Blob::new(Arc::new(data)), None);
+        let mut faces = Vec::new();
+        for (id, infos) in found {
+            let family = self.fonts.collection.family_name(id).unwrap_or_default().to_string();
+            for info in infos {
+                faces.push(FontFace {
+                    family: family.clone(),
+                    weight: info.weight().value().round().clamp(1.0, 1000.0) as u16,
+                    italic: info.style() != FontStyle::Normal,
+                });
+            }
+        }
+        faces
     }
 
     /// 文字列を行に分ける。`wrap_width` が `None` なら折り返さない（`\n` だけで改行する）。
@@ -95,8 +113,30 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
         let regular = std::fs::read(dir.join("NotoSansJP-Regular.ttf")).ok()?;
         let mut t = TextLayouter::new();
-        assert!(t.register_font(regular) > 0);
+        let faces = t.register_font(regular);
+        assert_eq!(faces, [FontFace { family: "Noto Sans JP".into(), weight: 400, italic: false }]);
         Some(t)
+    }
+
+    #[test]
+    fn ignores_files_that_are_not_fonts() {
+        assert!(TextLayouter::new().register_font(b"not a font".to_vec()).is_empty());
+    }
+
+    #[test]
+    fn reads_family_and_weight_of_bundled_fonts() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
+        let mut t = TextLayouter::new();
+        for (file, family, weight) in [
+            ("BIZUDPGothic-Bold.ttf", "BIZ UDPGothic", 700),
+            ("BIZUDPMincho-Regular.ttf", "BIZ UDPMincho", 400),
+            ("ZenMaruGothic-Bold.ttf", "Zen Maru Gothic", 700),
+        ] {
+            let Ok(data) = std::fs::read(dir.join(file)) else { return };
+            let faces = t.register_font(data);
+            assert_eq!(faces.len(), 1, "{file}");
+            assert_eq!((faces[0].family.as_str(), faces[0].weight), (family, weight), "{file}");
+        }
     }
 
     #[test]

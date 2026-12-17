@@ -15,11 +15,36 @@ pub struct Document {
     /// 画面全体で使うフォント名。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_family: Option<String>,
+    /// 利用者が加えたフォントファイル。画像と同じく、文書のファイルからの相対パス。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fonts: Vec<String>,
     /// 共有スタイル（色と文字）。
     #[serde(default, skip_serializing_if = "Styles::is_empty")]
     pub styles: Styles,
     /// 最上位の要素。サイズ固定のフレームに限る。
     pub root: Node,
+}
+
+/// 文書の名前とフォント（要素以外の、文書全体の設定）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct DocInfo {
+    pub name: String,
+    #[serde(default)]
+    pub font_family: Option<String>,
+    #[serde(default)]
+    pub fonts: Vec<String>,
+}
+
+impl Document {
+    pub fn info(&self) -> DocInfo {
+        DocInfo { name: self.name.clone(), font_family: self.font_family.clone(), fonts: self.fonts.clone() }
+    }
+
+    pub fn set_info(&mut self, info: DocInfo) {
+        self.name = info.name;
+        self.font_family = info.font_family;
+        self.fonts = info.fonts;
+    }
 }
 
 /// 今のところ唯一のテーマ。スタイルの値は「テーマ名と値の組」で持ち、後でテーマを増やせるようにする。
